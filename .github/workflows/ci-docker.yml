@@ -140,7 +140,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.docker-meta.outputs.labels }}
           build-args: |
-            PNGX_TAG_VERSION=${{ steps.docker-meta.outputs.version }}
+            PNGX_TAG_VERSION=${{ github.ref == 'refs/heads/main' && 'performance' || steps.docker-meta.outputs.version }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ steps.repo.outputs.name }},push-by-digest=true,name-canonical=true,push=${{ steps.check-push.outputs.should-push }}
           cache-from: |
             type=registry,ref=${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/cache/app:${{ steps.ref.outputs.name }}-${{ matrix.arch }}
@@ -209,9 +209,12 @@ jobs:
         with:
           images: |
             ${{ env.REGISTRY }}/${{ needs.build-arch.outputs.repository }}
+          # Reserve latest for the fork's on-demand main builds, not release tags.
+          flavor: latest=false
           tags: |
-            type=ref,event=branch
-            type=sha,format=long,prefix=,enable=${{ github.ref == 'refs/heads/performance' }}
+            type=ref,event=branch,enable=${{ github.ref != 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,format=long,prefix=,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=${{ needs.build-arch.outputs.ref-name }},enable=${{ github.event_name == 'pull_request' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
