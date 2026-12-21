@@ -18,8 +18,8 @@ from ocrmypdf import SubprocessOutputError
 from PIL import Image
 
 from documents.parsers import ParseError
+from documents.parsers import _render_pdfium_thumbnail
 from documents.parsers import get_default_thumbnail
-from documents.parsers import rasterize_pdf_page
 from paperless.models import ModeChoices
 from paperless.parsers import ParserProtocol
 from paperless.parsers.tesseract import RasterisedDocumentParser
@@ -292,7 +292,7 @@ class TestGetThumbnail:
         mime_type: str,
     ) -> None:
         original = tesseract_samples_dir / filename
-        render_pdf = mocker.patch("documents.parsers.rasterize_pdf_page")
+        render_pdf = mocker.patch("documents.parsers._render_pdfium_thumbnail")
 
         thumb = tesseract_parser.get_thumbnail(original, mime_type)
 
@@ -364,7 +364,7 @@ class TestGetThumbnail:
             assert im.width == 500
             assert im.height == pytest.approx(expected_height, abs=2)
 
-    def test_thumbnail_fallback_on_pdftoppm_error(
+    def test_thumbnail_fallback_on_render_error(
         self,
         mocker: MockerFixture,
         tesseract_parser: RasterisedDocumentParser,
@@ -383,10 +383,10 @@ class TestGetThumbnail:
         def _fail_on_original(in_path: Path, out_path: Path, **kwargs) -> None:
             if in_path == original:
                 raise ParseError("Does not compute.")
-            return rasterize_pdf_page(in_path, out_path, **kwargs)
+            _render_pdfium_thumbnail(in_path, out_path)
 
         rasterize = mocker.patch(
-            "documents.parsers.rasterize_pdf_page",
+            "documents.parsers._render_pdfium_thumbnail",
             side_effect=_fail_on_original,
         )
 
@@ -963,7 +963,7 @@ class TestSkipArchive:
             - Document is parsed
         THEN:
             - OCRmyPDF is not invoked (tagged ⇒ original_has_text=True)
-            - Text is extracted from the original via pdftotext
+            - Text is extracted from the original via PDFium
             - No archive is produced
         """
         tesseract_parser.settings.mode = ModeChoices.AUTO
@@ -986,7 +986,7 @@ class TestSkipArchive:
         """
         GIVEN:
             - A real PDF that reports itself as tagged (/MarkInfo /Marked
-              true) but whose only pdftotext output is layout padding (a
+              true) but whose only apparent text is layout padding (a
               lone form-feed byte), not real text (see GitHub issue #13387,
               originally reported against #13349's tagged-PDF handling)
             - Mode: auto, produce_archive=False
@@ -1197,8 +1197,7 @@ class TestParseRtl:
             if unicodedata.category(ch) != "Cf" and not ch.isspace()
         )
         assert "ةرازو" in normalised
-        # pdftotext uses Arabic Yeh (U+064A) where ocrmypdf used Farsi Yeh (U+06CC)
-        assert any(token in normalised for token in ("ةیلخادلا", "الاخليد", "ةيلخادال"))
+        assert "الداخلية" in normalised
 
 
 # ---------------------------------------------------------------------------

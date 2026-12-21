@@ -73,5 +73,5 @@ def searchable_document(_search_index: None) -> "Document":
 
 @pytest.fixture
 def mock_zone_ocr_run(mocker: "MockerFixture") -> "MagicMock":
-    """Patch the subprocess runner used by zone OCR (tesseract and pdftoppm)."""
+    """Patch the subprocess runner used by zone OCR."""
     return mocker.patch("documents.zone_ocr.subprocess.run")

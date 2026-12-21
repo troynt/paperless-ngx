@@ -162,7 +162,7 @@ class TestGetPdfFirstPageSizePoints:
         WHEN:
             - The first page size is requested
         THEN:
-            - The size is the CropBox clipped to the MediaBox, as pdftoppm renders it
+            - The size is the CropBox clipped to the MediaBox
         """
         pdf_path = self._write_pdf(
             tmp_path / "oversized-crop.pdf",
@@ -187,22 +187,6 @@ class TestGetPdfFirstPageSizePoints:
             page_rotate=270,
         )
         assert get_pdf_first_page_size_points(pdf_path) == (200.0, 300.0)
-
-    def test_pdfinfo_not_installed_returns_none(
-        self,
-        mocker: MockerFixture,
-        simple_digital_pdf_file: Path,
-    ) -> None:
-        """
-        GIVEN:
-            - The pdfinfo binary cannot be executed
-        WHEN:
-            - The first page size is requested
-        THEN:
-            - None is returned and nothing is raised
-        """
-        mocker.patch("subprocess.run", side_effect=FileNotFoundError("pdfinfo"))
-        assert get_pdf_first_page_size_points(simple_digital_pdf_file) is None
 
     def test_degenerate_box_returns_none(self, tmp_path: Path) -> None:
         """
@@ -322,7 +306,7 @@ class TestPdfBornDigitalText:
     ) -> None:
         """
         GIVEN:
-            - A PDF whose pdftotext output and /MarkInfo tag status vary
+            - A PDF whose extracted text and /MarkInfo tag status vary
         WHEN:
             - pdf_born_digital_text() is called
         THEN:
@@ -350,7 +334,7 @@ class TestPdfBornDigitalText:
             - pdf_born_digital_text() is called with no mocking
         THEN:
             - The normalized text is None and the PDF is not treated as
-              born-digital. The raw, unnormalized pdftotext output is
+              born-digital. The raw, unnormalized text is
               non-empty for this file, which is exactly what caused the
               archive decision to disagree with the OCR decision in #13387.
         """

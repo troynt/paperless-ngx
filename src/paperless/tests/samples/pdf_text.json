@@ -1,0 +1,12 @@
+{
+  "mail/first.pdf": "first PDF to be merged.",
+  "mail/html.eml.pdf": "From Name <someone@example.de> 2022-10-15 09:23\nSubject HTML Message\nTo someone@example.de\nAttachments IntM6gnXFm00FEV5.png (6.89 KiB), 600+kbfile.txt (600.24 KiB)\nSome Text and an embedded image.\nSome Text This image should not be shown. and an embedded image. Paragraph unchanged.",
+  "mail/second.pdf": "second PDF to be merged.",
+  "mail/simple_text.eml.pdf": "From Some One <mail@someserver.de> 2022-10-12 19:40\nSubject Simple Text Mail\nTo some@one.de\nCC asdasd@æsdasd.de, asdadasdasdasda.asdasd@æsdasd.de\nBCC fdf@fvf.de\nThis is just a simple Text Mail.",
+  "tesseract/multi-page-mixed.pdf": "This is a multi page document. Page 4.\nThis is a multi page document. Page 5.\nThis is a multi page document. Page 6.",
+  "tesseract/rotated.pdf": "",
+  "tesseract/rtl-test.pdf": "وزارة الداخلية",
+  "tesseract/signed.pdf": "This is a digitally signed PDF, created with Acrobat Pro for the Paperless project to enable automated testing of signed/encrypted PDFs",
+  "tesseract/single-page-mixed.pdf": "This is some normal text, present on page 1 of the document.\nThis is further text on page 1.\nThis is digital text on page 2.",
+  "tesseract/tagged-but-no-text.pdf": ""
+}

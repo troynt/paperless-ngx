@@ -255,7 +255,14 @@ class RasterisedDocumentParser:
         if not Path(pdf_file).is_file():
             return None
 
-        return post_process_text(extract_pdf_text(Path(pdf_file), log=self.log))
+        return post_process_text(
+            extract_pdf_text(
+                Path(pdf_file),
+                log=self.log,
+                redo=sidecar_file is not None
+                and self.settings.mode == ModeChoices.REDO,
+            ),
+        )
 
     def construct_ocrmypdf_parameters(
         self,
@@ -545,7 +552,7 @@ class RasterisedDocumentParser:
             if not produce_archive:
                 self.log.debug(
                     "OCR: skipped — OCR_MODE=off, no archive requested;"
-                    " returning pdftotext content only",
+                    " returning embedded text only",
                 )
                 self.text = text_original or ""
                 return

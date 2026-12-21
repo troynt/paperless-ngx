@@ -211,7 +211,7 @@ class TestAutoModeNoText:
 class TestOffModePdf:
     """OCR_MODE=off, document is a PDF."""
 
-    def test_off_no_archive_returns_pdftotext(
+    def test_off_no_archive_returns_embedded_text(
         self,
         mocker: MockerFixture,
         tesseract_parser: RasterisedDocumentParser,
@@ -226,7 +226,7 @@ class TestOffModePdf:
         THEN:
             - ocrmypdf.ocr is NOT called
             - archive_path is None
-            - text comes from pdftotext (extract_text)
+            - text comes from the embedded text layer
         """
         mocker.patch.object(
             tesseract_parser,
@@ -262,7 +262,7 @@ class TestOffModePdf:
             - ocrmypdf.ocr is NOT called
             - Ghostscript generate_pdfa IS called (PDF/A conversion without OCR)
             - archive_path is set
-            - text comes from pdftotext, not OCR
+            - text comes from PDFium, not OCR
         """
         mocker.patch.object(
             tesseract_parser,

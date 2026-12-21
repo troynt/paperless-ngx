@@ -173,6 +173,45 @@ request it reports the median of seven warm, in-process requests and counts SQL
 queries separately. Compare runs on the same machine and database backend.
 The measurements include JSON rendering but exclude setup and network latency.
 
+### Benchmarking PDF processing
+
+From `src/`, run `uv run python -m paperless_testing.benchmark_pdf`.
+The default corpus is the unencrypted parser PDFs.
+To use your own files, pass paths after the options, for example:
+
+```shell
+uv run python -m paperless_testing.benchmark_pdf --runs 5 invoice.pdf scan.pdf
+```
+
+The benchmark stages copies in temporary storage and warms the renderer.
+It reports median batch times for embedded text
+extraction and first-page WebP thumbnails, not OCR or end-to-end ingestion.
+For a historical comparison only, install `poppler-utils` separately and add
+`--compare-poppler` to either command. Timed runs alternate the two engines.
+Compare word order, dimensions
+and the largest per-channel mean absolute pixel difference (0–255, after
+resizing to Poppler's dimensions) before interpreting the timings.
+
+To measure **embedded text accuracy** rather than speed, run:
+
+```shell
+uv run python -m paperless_testing.benchmark_pdf --quality
+```
+
+The bundled references in `src/paperless/tests/samples/pdf_text.json` use
+the rendered pages and source email fixtures. They target logical reading
+order (including Arabic), not visual glyph order. They exclude text inside
+images; two image-only PDFs have empty references. For your own corpus,
+place a UTF-8 transcription beside each file (`invoice.pdf.txt` for
+`invoice.pdf`) and pass the PDFs after `--quality`.
+
+Both match counts ignore whitespace differences. The normalized comparison
+also applies Unicode NFKC and removes bidirectional formatting controls.
+Character and word error rates (CER and WER) divide total normalized edit
+counts by total reference characters and whitespace-separated words,
+respectively. Lower is better. Empty references count unexpected insertions
+but add nothing to the denominator; an all-empty corpus reports `n/a`.
+
 ### Package Management
 
 Paperless uses `uv` to manage packages and virtual environments for both development and production.

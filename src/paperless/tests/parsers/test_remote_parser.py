@@ -377,7 +377,7 @@ class TestRemoteParserSkipsWhenNoArchiveWanted:
         GIVEN: produce_archive=False for a PDF
         WHEN:  parse() is called
         THEN:  Azure is never invoked, no archive is produced, and text
-               comes from local pdftotext extraction
+               comes from local PDFium extraction
         """
         remote_parser.parse(
             simple_digital_pdf_file,

@@ -752,7 +752,7 @@ def _render_pages(
     is_image: bool,
 ) -> dict[int, Path]:
     """
-    Render specific PDF pages as images using pdftoppm (poppler-utils).
+    Render specific PDF pages as images using PDFium.
     An image file is used as-is for page 0 only.
     """
     result: dict[int, Path] = {}
@@ -774,12 +774,12 @@ def _render_pages(
                 tmp_dir / f"page_{actual_page}",
                 dpi=300,
                 image_format=PageImageFormat.PGM,
-                page=actual_page + 1,  # pdftoppm is 1-indexed
+                page=actual_page + 1,
                 timeout=60,
             )
         except ParseError as e:
             logger.exception(
-                "Zone OCR: pdftoppm failed for page %d: %s",
+                "Zone OCR: rendering failed for page %d: %s",
                 actual_page,
                 e,
             )

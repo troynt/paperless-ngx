@@ -38,7 +38,7 @@ def parser_samples_dir() -> Path:
 
 @pytest.fixture(scope="session")
 def tagged_no_text_pdf_file(parser_samples_dir: Path) -> Path:
-    """Path to a tagged PDF whose only "text" is pdftotext layout padding.
+    """Path to a tagged PDF without embedded text.
 
     Reproduces GH #13387: ``/MarkInfo /Marked true`` is set, but the only
     extractable content is a form-feed byte, not real text. Lives here

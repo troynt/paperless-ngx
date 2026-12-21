@@ -3,13 +3,13 @@ from __future__ import annotations
 import logging
 import re
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import regex as regex_mod
 from django.conf import settings
-from pdf2image import convert_from_path
 
 from documents.converters import convert_from_tiff_to_pdf
 from documents.data_models import ConsumableDocument
@@ -29,6 +29,7 @@ from documents.utils import copy_basic_file_stats
 from documents.utils import copy_file_with_basic_stats
 from documents.utils import maybe_override_pixel_limit
 from paperless.config import BarcodeConfig
+from paperless.parsers.pdfium import render_page
 
 if TYPE_CHECKING:
     from pikepdf import Page
@@ -283,11 +284,7 @@ class BarcodePlugin(ConsumeTaskPlugin):
         from pikepdf import PasswordError
 
         try:
-            self.barcodes = scan_pdf(
-                self.pdf_file,
-                self.settings,
-                Path(self.temp_dir.name),
-            )
+            self.barcodes = scan_pdf(self.pdf_file, self.settings)
 
         # Password protected files can't be checked
         # This is the exception raised for those
@@ -511,13 +508,15 @@ def read_barcodes_zxing(image: Image.Image) -> list[tuple[str, str]]:
     return barcodes
 
 
-def scan_pdf(pdf_path: Path, settings: BarcodeConfig, work_dir: Path) -> list[Barcode]:
+def scan_pdf(pdf_path: Path, settings: BarcodeConfig) -> list[Barcode]:
     """
     Scans the pages of a PDF as images for barcodes. Errors are not caught,
     so callers can tell a failed scan from one that found nothing.
     """
     barcodes: list[Barcode] = []
 
+    import pypdfium2
+    from ocrmypdf.builtin_plugins.pypdfium import _pdfium_lock
     from pikepdf import Pdf
 
     with Pdf.open(pdf_path) as pdf:
@@ -537,18 +536,12 @@ def scan_pdf(pdf_path: Path, settings: BarcodeConfig, work_dir: Path) -> list[Ba
     for current_page_number in range(min(num_of_pages, barcode_max_pages)):
         logger.debug(f"Processing page {current_page_number}")
 
-        # Convert page to image
-        page = convert_from_path(
-            pdf_path,
-            dpi=settings.barcode_dpi,
-            output_folder=work_dir,
-            first_page=current_page_number + 1,
-            last_page=current_page_number + 1,
-        )[0]
-
-        # Remember filename, since it is lost by upscaling
-        page_filepath = Path(page.filename)
-        logger.debug(f"Image is at {page_filepath}")
+        with _pdfium_lock, pypdfium2.PdfDocument(pdf_path) as document:
+            document.init_forms()
+            with closing(document[current_page_number]) as source:
+                # Separators may be outside the visible CropBox.
+                source.set_cropbox(*source.get_mediabox())
+                page = render_page(source, settings.barcode_dpi)
 
         # Upscale image if configured
         factor = settings.barcode_upscale
@@ -565,9 +558,6 @@ def scan_pdf(pdf_path: Path, settings: BarcodeConfig, work_dir: Path) -> list[Ba
             barcodes.append(
                 Barcode(current_page_number, barcode_value, settings, barcode_format),
             )
-
-        # Delete temporary image file
-        page_filepath.unlink()
 
     return barcodes
 
@@ -589,4 +579,4 @@ def read_barcode_values(
         return None
     if mime_type == "image/tiff":
         path = convert_from_tiff_to_pdf(path, work_dir)
-    return [x.stored() for x in scan_pdf(path, settings, work_dir)]
+    return [x.stored() for x in scan_pdf(path, settings)]

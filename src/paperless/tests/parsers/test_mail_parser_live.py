@@ -1,7 +1,4 @@
 import os
-import shutil
-import subprocess
-import tempfile
 from pathlib import Path
 
 import httpx
@@ -11,30 +8,8 @@ from PIL import Image
 from pytest_mock import MockerFixture
 
 from paperless.parsers.mail import MailDocumentParser
+from paperless.parsers.pdfium import extract_text
 from paperless_testing.retry import util_call_with_backoff
-
-
-def extract_text(pdf_path: Path) -> str:
-    """
-    Using pdftotext from poppler, extracts the text of a PDF into a file,
-    then reads the file contents and returns it.
-    """
-    with tempfile.NamedTemporaryFile(
-        mode="w+",
-    ) as tmp:
-        subprocess.run(
-            [
-                shutil.which("pdftotext"),
-                "-q",
-                "-layout",
-                "-enc",
-                "UTF-8",
-                str(pdf_path),
-                tmp.name,
-            ],
-            check=True,
-        )
-        return tmp.read()
 
 
 @pytest.mark.live
@@ -233,11 +208,10 @@ class TestParserLive:
         assert pdf_path.is_file()
 
         extracted = extract_text(pdf_path)
-        expected = (
-            "first   PDF   to   be   merged.\n\x0csecond PDF   to   be   merged.\n\x0c"
-        )
-
-        assert expected == extracted
+        assert extracted.splitlines() == [
+            "first PDF to be merged.",
+            "second PDF to be merged.",
+        ]
 
     def test_generate_pdf_from_mail(
         self,

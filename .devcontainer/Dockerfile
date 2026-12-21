@@ -63,7 +63,6 @@ ARG RUNTIME_PACKAGES="\
   libmagic1 \
   media-types \
   zlib1g \
-  poppler-utils \
   htop \
   sudo"
 
