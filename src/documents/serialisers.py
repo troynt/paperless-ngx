@@ -596,31 +596,34 @@ class TagSerializer(MatchingModelSerializer, OwnedObjectSerializer):
     def get_children(self, obj):
         children_map = self.context.get("children_map")
         if children_map is not None:
-            children = children_map.get(obj.pk, [])
-        else:
-            filter_q = self.context.get("document_count_filter")
-            request = self.context.get("request")
-            if filter_q is None:
-                user = getattr(request, "user", None) if request else None
-                filter_q = get_document_count_filter_for_user(user)
-                self.context["document_count_filter"] = filter_q
+            # Reuse the list serializer's fields and group membership cache.
+            return [
+                self.to_representation(child) for child in children_map.get(obj.pk, ())
+            ]
 
-            children = (
-                obj.get_children_queryset()
-                .select_related("owner")
-                .annotate(document_count=Count("documents", filter=filter_q))
-            )
-            user = getattr(request, "user", None) if request else self.user
-            children = restrict_queryset_to_visible(children, user, "view_tag")
+        filter_q = self.context.get("document_count_filter")
+        request = self.context.get("request")
+        if filter_q is None:
+            user = getattr(request, "user", None) if request else None
+            filter_q = get_document_count_filter_for_user(user)
+            self.context["document_count_filter"] = filter_q
 
-            view = self.context.get("view")
-            ordering = (
-                OrderingFilter().get_ordering(request, children, view)
-                if request and view
-                else None
-            )
-            ordering = ordering or (Lower("name"),)
-            children = children.order_by(*ordering)
+        children = (
+            obj.get_children_queryset()
+            .select_related("owner")
+            .annotate(document_count=Count("documents", filter=filter_q))
+        )
+        user = getattr(request, "user", None) if request else self.user
+        children = restrict_queryset_to_visible(children, user, "view_tag")
+
+        view = self.context.get("view")
+        ordering = (
+            OrderingFilter().get_ordering(request, children, view)
+            if request and view
+            else None
+        )
+        ordering = ordering or (Lower("name"),)
+        children = children.order_by(*ordering)
 
         if not children:
             return []

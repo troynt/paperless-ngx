@@ -1,5 +1,7 @@
 from unittest import mock
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -20,6 +22,80 @@ from paperless_testing.permissions import grant_object
 
 
 class TestTagHierarchyPermissions(APITestCase):
+    def test_nested_permissions_are_batched_across_parents(self) -> None:
+        requester = UserFactory()
+        owner = UserFactory()
+        grant_global(requester, "view_tag")
+        self.client.force_authenticate(user=requester)
+        params = {"is_root": "true", "full_perms": "true"}
+
+        def add_tree() -> None:
+            parent = TagFactory(owner=requester)
+            child = TagFactory(tn_parent=parent, owner=owner)
+            grant_object(requester, child, "view_tag", "change_tag")
+
+        add_tree()
+        self.client.get("/api/tags/", params)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/api/tags/", params)
+        assert response.status_code == 200
+        small_count = len(queries)
+
+        for _ in range(8):
+            add_tree()
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/api/tags/", params)
+        assert response.status_code == 200
+        assert len(queries) == small_count
+        assert len(response.data["results"]) == 9
+        for parent in response.data["results"]:
+            child = parent["children"][0]
+            assert child["permissions"]["change"]["users"] == [requester.pk]
+
+        response = self.client.get("/api/tags/", {"is_root": "true"})
+        assert response.status_code == 200
+        for parent in response.data["results"]:
+            assert parent["children"][0]["user_can_change"] is True
+
+    def test_filtered_page_includes_visible_descendants_across_pages(self) -> None:
+        requester = UserFactory()
+        owner = UserFactory()
+        grant_global(requester, "view_tag")
+        self.client.force_authenticate(user=requester)
+        parent = TagFactory(name="A")
+        child = TagFactory(name="B", tn_parent=parent)
+        grandchild = TagFactory(name="C", tn_parent=child)
+        other = TagFactory(name="D")
+        other_child = TagFactory(name="E", tn_parent=other)
+        TagFactory(name="Hidden", tn_parent=parent, owner=owner)
+        DocumentFactory(owner=requester).tags.add(grandchild)
+        DocumentFactory(owner=owner).tags.add(grandchild)
+
+        for version in (9, 10):
+            response = self.client.get(
+                "/api/tags/",
+                {"is_root": "true", "page_size": 1, "ordering": "name"},
+                HTTP_ACCEPT=f"application/json; version={version}",
+            )
+            assert response.status_code == 200
+            assert response.data["count"] == 2
+            assert response.data["display_count"] == 5
+            (first,) = response.data["results"]
+            assert first["id"] == parent.pk
+            (nested,) = first["children"]
+            assert nested["id"] == child.pk
+            assert nested["children"][0]["document_count"] == 1
+            if version == 9:
+                assert response.data["all"] == [
+                    parent.pk,
+                    child.pk,
+                    grandchild.pk,
+                    other.pk,
+                    other_child.pk,
+                ]
+            else:
+                assert "all" not in response.data
+
     def test_delete_checks_descendant_permissions(self) -> None:
         for mode in ("detail", "bulk", "all"):
             for ownership in ("owned", "unowned", "private", "shared", "superuser"):
@@ -294,13 +370,17 @@ class TestTagHierarchy(DirectoriesMixin, APITestCase):
 
     def test_tag_list_can_order_by_document_count_with_children(self) -> None:
         self.document.tags.add(self.child)
+        sibling = TagFactory(tn_parent=self.parent)
 
         response = self.client.get(
             "/api/tags/",
-            {"ordering": "document_count"},
+            {"ordering": "-document_count,name"},
         )
 
         assert response.status_code == 200
+        assert response.data["results"][0]["id"] == self.child.pk
+        parent = next(t for t in response.data["results"] if t["id"] == self.parent.pk)
+        assert [t["id"] for t in parent["children"]] == [self.child.pk, sibling.pk]
 
     def test_cannot_set_parent_to_self(self) -> None:
         tag = Tag.objects.create(name="Selfie")

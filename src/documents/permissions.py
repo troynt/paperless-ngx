@@ -594,17 +594,13 @@ def annotate_document_count_by_ids(
         target_field: field on the relation pointing to Document id
     """
 
-    counts = (
-        through_model.objects.filter(
-            **{
-                f"{related_object_field}__in": queryset.values("pk"),
-                f"{target_field}__in": document_ids,
-            },
-        )
-        .values(related_object_field)
-        .annotate(c=Count(target_field, distinct=True))
+    counts_by_pk = get_document_counts_by_ids(
+        through_model,
+        related_object_field,
+        queryset.values_list("pk", flat=True),
+        document_ids,
+        target_field,
     )
-    counts_by_pk = {row[related_object_field]: row["c"] for row in counts}
 
     if not counts_by_pk:
         return queryset.annotate(
@@ -618,6 +614,27 @@ def annotate_document_count_by_ids(
             output_field=IntegerField(),
         ),
     )
+
+
+def get_document_counts_by_ids(
+    through_model: Any,
+    related_object_field: str,
+    related_ids: Iterable[int],
+    document_ids: Iterable[int],
+    target_field: str = "document_id",
+) -> dict[int, int]:
+    """Group visible documents by related object, omitting zero counts."""
+    counts = (
+        through_model.objects.filter(
+            **{
+                f"{related_object_field}__in": related_ids,
+                f"{target_field}__in": document_ids,
+            },
+        )
+        .values(related_object_field)
+        .annotate(c=Count(target_field, distinct=True))
+    )
+    return {row[related_object_field]: row["c"] for row in counts}
 
 
 def annotate_document_count_for_related_queryset(
