@@ -1,9 +1,8 @@
 # Contributing
 
-In `troynt/paperless-ngx`, target `main` for fork changes. The fork does not
-automatically close pull requests or issues based on AI usage. Please disclose
-AI assistance. The branch, release, translation and automatic maintenance
-instructions below describe the upstream Paperless-ngx project.
+For `troynt/paperless-ngx`, target `main` and follow the [fork's AI policy](#this-fork).
+The branch, release, translation and automatic maintenance instructions below
+describe the upstream Paperless-ngx project.
 
 If you feel like contributing to the project, please do! Bug fixes and improvements are always welcome.
 
@@ -73,6 +72,19 @@ Our community review process for PRs is the following:
 This process might be slow as community members have different schedules and time to dedicate to the Paperless project. However it ensures community code reviews are thorough and of high quality.
 
 # Use of AI Tools
+
+## This fork
+
+`troynt/paperless-ngx` accepts AI-assisted and AI-generated contributions,
+including pull requests opened by agents. **Disclose what AI generated or
+changed** in the pull request, issue or comment. Before merging, a human
+must review the changes, verify the results and take responsibility for them.
+
+## Upstream Paperless-ngx
+
+The following rules apply to contributions to `paperless-ngx/paperless-ngx`,
+not this fork. Check the [current upstream policy](https://github.com/paperless-ngx/paperless-ngx/blob/dev/CONTRIBUTING.md#use-of-ai-tools)
+before submitting anything upstream.
 
 This project does not specifically prohibit the use of AI tools or agents _during the process_ of creating a contribution, however:
 
