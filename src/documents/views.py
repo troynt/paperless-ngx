@@ -187,6 +187,7 @@ from documents.permissions import ViewDocumentsPermissions
 from documents.permissions import ViewOcrTemplatesPermissions
 from documents.permissions import annotate_document_count_for_related_queryset
 from documents.permissions import get_document_count_filter_for_user
+from documents.permissions import get_document_counts_by_ids
 from documents.permissions import get_permission_grantees
 from documents.permissions import has_document_operation_permissions
 from documents.permissions import has_global_statistics_permission
@@ -467,6 +468,9 @@ class BulkPermissionMixin:
     # Prefetch Django-Guardian permissions for a list before serialization, to
     # avoid N+1 queries.
 
+    def get_permission_object_ids(self, queryset):
+        return [obj.pk for obj in queryset]
+
     def get_serializer_context(self):
         """
         Get all permissions of the current list of objects at once and pass them to the serializer.
@@ -497,7 +501,7 @@ class BulkPermissionMixin:
 
         context["permission_grantees"] = get_permission_grantees(
             self.queryset.model,
-            [obj.pk for obj in queryset],
+            self.get_permission_object_ids(queryset),
         )
 
         return context
@@ -633,6 +637,13 @@ class TagViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[Tag]):
     filterset_class = TagFilterSet
     ordering_fields = ("color", "name", "matching_algorithm", "match", "document_count")
 
+    def get_queryset(self):
+        # The permission check also calls get_queryset(). Defer the expensive
+        # count annotation until list() knows whether it needs it for ordering.
+        if getattr(self, "action", None) == "list":
+            return self.queryset.all()
+        return super().get_queryset()
+
     def perform_destroy(self, instance):
         tags = _with_tag_descendants(Tag.objects.filter(pk=instance.pk))
         if tags.exclude(
@@ -643,52 +654,72 @@ class TagViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[Tag]):
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        context["document_count_filter"] = self.get_document_count_filter()
         if hasattr(self, "_children_map"):
             context["children_map"] = self._children_map
+        else:
+            context["document_count_filter"] = self.get_document_count_filter()
         return context
 
+    def get_permission_object_ids(self, queryset):
+        if hasattr(self, "_page_tag_ids"):
+            return self._page_tag_ids
+        return super().get_permission_object_ids(queryset)
+
     def list(self, request, *args, **kwargs):
-        # Build a children map once to avoid per-parent queries in the serializer.
-        queryset = self.filter_queryset(self.get_queryset())
-        ordering = OrderingFilter().get_ordering(request, queryset, self) or (
-            Lower("name"),
+        base = self.get_queryset()
+        ordering = OrderingFilter().get_ordering(request, base, self) or ()
+        order_by_count = any(
+            field.lstrip("-") == "document_count" for field in ordering
         )
-        queryset = queryset.order_by(*ordering)
-
-        all_tags = list(queryset)
-        descendant_pks = Tag.get_hierarchy().descendants(t.pk for t in all_tags)
-
-        if descendant_pks:
-            user = getattr(getattr(self, "request", None), "user", None)
-            children_source = list(
-                annotate_document_count_for_related_queryset(
-                    Tag.objects.filter(
-                        pk__in=descendant_pks | {t.pk for t in all_tags},
-                    )
-                    .filter(pk__in=permitted_object_ids(user, Tag, "view_tag"))
-                    .select_related("owner"),
-                    through_model=self.document_count_through,
-                    related_object_field=self._get_document_count_source_field(),
-                    user=user,
-                ).order_by(*ordering),
-            )
-        else:
-            children_source = all_tags
-
-        children_map = {}
-        for tag in children_source:
-            children_map.setdefault(tag.tn_parent_id, []).append(tag)
-        self._children_map = children_map
-
+        if order_by_count:
+            base = super().get_queryset()
+        queryset = self.filter_queryset(base)
         page = self.paginate_queryset(queryset)
+        page_ids = {tag.pk for tag in page}
+        hierarchy = Tag.get_hierarchy()
+        descendants = hierarchy.descendants(page_ids)
+        visible = restrict_queryset_to_visible(base, request.user, "view_tag")
+        if ordering:
+            visible = visible.order_by(*ordering)
+
+        # A page can contain a parent and only some of its children. Fetch
+        # siblings together so they retain the requested database ordering.
+        children = page
+        if descendants:
+            children = list(visible.filter(tn_parent_id__in=page_ids | descendants))
+        self._page_tag_ids = page_ids | {tag.pk for tag in children}
+        if not order_by_count:
+            counts = get_document_counts_by_ids(
+                self.document_count_through,
+                self._get_document_count_source_field(),
+                self._page_tag_ids,
+                permitted_document_ids(request.user),
+            )
+            tags = itertools.chain(page, children) if descendants else page
+            for tag in tags:
+                tag.document_count = counts.get(tag.pk, 0)
+
+        self._children_map = {}
+        for tag in children:
+            self._children_map.setdefault(tag.tn_parent_id, []).append(tag)
+
         serializer = self.get_serializer(page, many=True)
         response = self.get_paginated_response(serializer.data)
-        response.data["display_count"] = len(children_source)
-        api_version = int(request.version or settings.REST_FRAMEWORK["DEFAULT_VERSION"])
-        if descendant_pks and api_version < 10:
-            # Include children in the "all" field, if needed
-            response.data["all"] = [tag.pk for tag in children_source]
+        # display_count and the legacy "all" cover every matching page, not
+        # just the serialized trees. Only filters can exclude visible children.
+        response.data["display_count"] = response.data["count"]
+        if request.query_params.keys() & self.filterset_class.base_filters.keys():
+            matched = set(queryset.order_by().values_list("pk", flat=True))
+            extra = hierarchy.descendants(matched)
+            if extra:
+                response.data["display_count"] += visible.filter(pk__in=extra).count()
+                if "all" in response.data:
+                    response.data["all"] = list(
+                        visible.filter(pk__in=matched | extra).values_list(
+                            "pk",
+                            flat=True,
+                        ),
+                    )
         return response
 
     def perform_update(self, serializer):

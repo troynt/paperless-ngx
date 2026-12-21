@@ -160,6 +160,19 @@ pnpm ng build --configuration production
       complicated IF cases. Append `# noqa: E501` to disable this check
       for certain lines.
 
+### Benchmarking the tag list
+
+From `src/`, run the opt-in benchmark against Django's test database:
+
+```shell
+uv run pytest -o addopts= -qs --no-migrations paperless_testing/benchmark_tags.py
+```
+
+It creates 200 root tags, 800 children and 4,000 documents. For each API v10
+request it reports the median of seven warm, in-process requests and counts SQL
+queries separately. Compare runs on the same machine and database backend.
+The measurements include JSON rendering but exclude setup and network latency.
+
 ### Package Management
 
 Paperless uses `uv` to manage packages and virtual environments for both development and production.
