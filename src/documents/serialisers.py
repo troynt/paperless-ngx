@@ -23,6 +23,7 @@ from django.core.validators import MinValueValidator
 from django.core.validators import integer_validator
 from django.db import transaction
 from django.db.models import Count
+from django.db.models import Prefetch
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -105,6 +106,7 @@ from documents.zone_ocr import ZoneOcrSkipReason
 from documents.zone_ocr import field_key
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from collections.abc import Iterable
 
     from django.db.models.query import QuerySet
@@ -517,9 +519,10 @@ class OwnedObjectSerializer(
 
 class OwnedObjectListSerializer(serializers.ListSerializer[Any]):
     def to_representation(self, documents):
-        self.child.context["shared_object_pks"] = self.child.get_shared_object_pks(
-            documents,
-        )
+        if "is_shared_by_requester" in self.child.fields:
+            self.child.context["shared_object_pks"] = self.child.get_shared_object_pks(
+                documents,
+            )
         return super().to_representation(documents)
 
 
@@ -1062,6 +1065,42 @@ class DocumentSerializer(
         required=False,
     )
 
+    @classmethod
+    def with_related_fields(
+        cls,
+        queryset: QuerySet[Document],
+        fields: Collection[str] | None,
+    ) -> QuerySet[Document]:
+        """Load the relations used by document and search result serialization."""
+        fields = set(cls.Meta.fields if fields is None else fields)
+        related = fields & {"correspondent", "storage_path", "document_type", "owner"}
+        # Public filenames use str(document), which includes the correspondent.
+        if "archived_file_name" in fields:
+            related.add("correspondent")
+        if fields & {"user_can_change", "is_shared_by_requester"}:
+            related.add("owner")
+        if related:
+            queryset = queryset.select_related(*related)
+
+        if fields & {"versions", "page_count"}:
+            queryset = queryset.prefetch_related(version_metadata_prefetch())
+        if "content" in fields:
+            queryset = queryset.prefetch_related(latest_version_content_prefetch())
+        if "tags" in fields:
+            queryset = queryset.prefetch_related("tags")
+        if "custom_fields" in fields:
+            queryset = queryset.prefetch_related(
+                Prefetch(
+                    "custom_fields",
+                    queryset=CustomFieldInstance.objects.select_related("field"),
+                ),
+            )
+        if "notes" in fields:
+            queryset = queryset.prefetch_related(
+                Prefetch("notes", queryset=Note.objects.select_related("user")),
+            )
+        return queryset
+
     @property
     def can_view_notes(self) -> bool:
         user = getattr(self.context.get("request"), "user", self.user)
@@ -1310,10 +1349,10 @@ class SearchResultListSerializer(serializers.ListSerializer[Document]):
         # Fetch all Document objects in the list in one SQL query.
         documents = self.child.fetch_documents(document_ids)
         self.child.context["documents"] = documents
-        # Also check if they are shared with other users / groups.
-        self.child.context["shared_object_pks"] = self.child.get_shared_object_pks(
-            documents.values(),
-        )
+        if "is_shared_by_requester" in self.child.fields:
+            self.child.context["shared_object_pks"] = self.child.get_shared_object_pks(
+                documents.values(),
+            )
 
         return super().to_representation(hits)
 
@@ -1323,25 +1362,11 @@ class SearchResultSerializer(DocumentSerializer):
         """
         Return a dict that maps given document IDs to Document objects.
         """
-        prefetches = [
-            "tags",
-            "custom_fields",
-            "notes",
-            version_metadata_prefetch(),
-        ]
-        if "content" in self.fields:
-            prefetches.append(latest_version_content_prefetch())
-        return {
-            document.id: document
-            for document in Document.objects.select_related(
-                "correspondent",
-                "storage_path",
-                "document_type",
-                "owner",
-            )
-            .prefetch_related(*prefetches)
-            .filter(id__in=ids)
-        }
+        documents = self.with_related_fields(
+            Document.objects.filter(id__in=ids),
+            self.fields.keys(),
+        )
+        return {document.id: document for document in documents}
 
     def to_representation(self, hit):
         # Again we first check if the parent has already fetched the documents.

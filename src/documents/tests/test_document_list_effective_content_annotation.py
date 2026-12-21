@@ -64,52 +64,42 @@ class TestNeedsEffectiveContentAnnotation:
         assert view._needs_effective_content_annotation() is expected
 
 
-class TestNeedsEffectiveContentPrefetch:
-    """
-    DocumentViewSet._needs_effective_content_prefetch() decides whether the
-    single-version content prefetch is worth attaching. It has to read the
-    `fields` param exactly the way get_serializer() does, or a request whose
-    response includes content ends up without the prefetch and pays
-    get_effective_content()'s per-instance fallback instead.
-    """
-
+@pytest.mark.django_db
+class TestDocumentFieldPrefetch:
     @pytest.mark.parametrize(
-        ("params", "expected"),
+        ("params", "expected_queries"),
         [
-            pytest.param({}, True, id="no-fields-param-keeps-every-field"),
-            pytest.param({"fields": ""}, True, id="blank-fields-keeps-every-field"),
-            pytest.param(
-                {"fields": "id,content"},
-                True,
-                id="content-among-requested-fields",
-            ),
-            pytest.param({"fields": "content"}, True, id="content-only"),
-            pytest.param({"fields": "id"}, False, id="content-not-requested"),
-            pytest.param(
-                {"fields": "id,title"},
-                False,
-                id="several-fields-without-content",
-            ),
+            ({}, 6),
+            ({"fields": ""}, 6),
+            ({"fields": "id,content"}, 2),
+            ({"fields": "content"}, 2),
+            ({"fields": "id"}, 1),
+            ({"fields": "id,title"}, 1),
+            ({"fields": "id,tags,notes,custom_fields"}, 4),
+            ({"fields": "id,page_count,versions"}, 2),
         ],
     )
-    def test_detects_whether_content_can_reach_the_response(
+    def test_prefetches_only_requested_relations(
         self,
         params: dict[str, str],
-        expected: bool,  # noqa: FBT001
+        expected_queries: int,
+        django_assert_num_queries,
     ) -> None:
-        """
-        GIVEN:
-            - A view bound to a request carrying the given query params
-        WHEN:
-            - Checking whether the content prefetch is needed
-        THEN:
-            - It is needed exactly when get_serializer() would emit content,
-              which treats a blank `fields` the same as an absent one
-        """
+        DocumentFactory.create_batch(3)
         view = DocumentViewSet()
+        view.action = "list"
         view.request = SimpleNamespace(query_params=params)
 
-        assert view._needs_effective_content_prefetch() is expected
+        # One document query plus one per requested relation. Version metadata
+        # serves both versions and page_count; latest content is independent.
+        with django_assert_num_queries(expected_queries):
+            documents = list(view.get_queryset())
+            assert len(documents) == 3
+            for document in documents:
+                requested = params.get("fields")
+                assert hasattr(document, LATEST_VERSION_CONTENT_PREFETCH_ATTR) == (
+                    not requested or "content" in requested.split(",")
+                )
 
 
 @pytest.mark.django_db
@@ -239,6 +229,8 @@ class TestDocumentListEffectiveContentAnnotation:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["results"] == [{"id": root.id}]
         assert _get_effective_content_fallback_queries(ctx) == []
+        # Only pagination and the document page, no permission or sharing batches.
+        assert len(_get_document_queries(ctx)) == 2
         # Only the list query itself reads a content column: no extra query
         # for the skipped prefetch, none for a per-instance fallback
         content_queries = [

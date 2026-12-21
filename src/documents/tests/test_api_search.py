@@ -49,6 +49,19 @@ class TestDocumentSearchApi(DirectoriesMixin, APITestCase):
         reset_backend()
         super().tearDown()
 
+    def test_id_only_search_skips_related_queries(self) -> None:
+        doc = DocumentFactory(title="Reminder")
+        get_backend().add_or_update(doc)
+
+        # Intersect the hits with visible IDs, then fetch the matching documents.
+        with self.assertNumQueries(2):
+            response = self.client.get("/api/documents/?query=reminder&fields=id")
+
+        assert response.status_code == status.HTTP_200_OK
+        (hit,) = response.data["results"]
+        assert hit["id"] == doc.pk
+        assert set(hit) == {"id", "__search_hit__"}
+
     def test_note_highlights_require_view_note(self) -> None:
         user = UserFactory()
         grant_global(user, "view_document")
