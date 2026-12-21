@@ -78,8 +78,14 @@ results:
 Pagination works exactly the same as it does for normal requests on this
 endpoint.
 
-Furthermore, each returned document has an additional `__search_hit__`
-attribute with various information about the search results:
+Use `fields` to request only the document fields you need. For example,
+`/api/documents/?fields=id` returns just the IDs without loading each
+document's tags, notes, custom fields or versions. This also works with
+search queries and individual documents. Omitting `fields` or leaving it
+blank returns the usual fields.
+
+Search results always include an additional `__search_hit__` attribute
+with information about the match, even when `fields` is specified:
 
 ```
 {

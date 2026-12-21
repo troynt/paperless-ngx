@@ -263,10 +263,8 @@ from documents.versioning import annotate_effective_content
 from documents.versioning import get_latest_version_for_root
 from documents.versioning import get_request_version_param
 from documents.versioning import get_root_document
-from documents.versioning import latest_version_content_prefetch
 from documents.versioning import resolve_effective_document
 from documents.versioning import resolve_requested_version_for_root
-from documents.versioning import version_metadata_prefetch
 from documents.versioning import versions_newest_first
 from paperless import version
 from paperless.celery import app as celery_app
@@ -1195,11 +1193,11 @@ class DocumentViewSet(
         fields_param = self.request.query_params.get("fields")
         return fields_param.split(",") if fields_param else None
 
-    def _needs_effective_content_prefetch(self) -> bool:
-        # The prefetch spares get_effective_content() a per-instance fallback
-        # query, but only earns itself when content can reach the response.
+    def get_permission_object_ids(self, queryset):
         fields = self._requested_fields()
-        return fields is None or "content" in fields
+        if fields is not None and {"permissions", "user_can_change"}.isdisjoint(fields):
+            return []
+        return super().get_permission_object_ids(queryset)
 
     def get_queryset(self):
         # A correlated subquery avoids the LEFT JOIN + Count() this used to
@@ -1221,28 +1219,18 @@ class DocumentViewSet(
         # ObjectFilter.filter(). A blanket .distinct() here forces the
         # database to fully sort and dedupe every visible document before
         # it can apply LIMIT, which is disastrous at scale.
-        prefetches = [
-            version_metadata_prefetch(),
-            "tags",
-            Prefetch(
-                "custom_fields",
-                queryset=CustomFieldInstance.objects.select_related("field"),
-            ),
-            # NotesSerializer nests the author, this avoids query per note
-            Prefetch("notes", queryset=Note.objects.select_related("user")),
-        ]
-        if self._needs_effective_content_prefetch():
-            prefetches.append(latest_version_content_prefetch())
         queryset = (
             Document.objects.filter(root_document__isnull=True)
             .order_by("-created", "-id")
             .alias(num_notes=Coalesce(note_count, 0))
-            .select_related("correspondent", "storage_path", "document_type", "owner")
-            .prefetch_related(*prefetches)
         )
         if self._needs_effective_content_annotation():
             queryset = annotate_effective_content(queryset)
-        return queryset
+        # Other actions may use relations independently of the response fields.
+        fields = None
+        if getattr(self, "action", None) in ("list", "retrieve"):
+            fields = self._requested_fields()
+        return DocumentSerializer.with_related_fields(queryset, fields)
 
     def get_serializer(self, *args, **kwargs):
         truncate_content = self.request.query_params.get("truncate_content", "False")
