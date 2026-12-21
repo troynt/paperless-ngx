@@ -76,9 +76,15 @@ This process might be slow as community members have different schedules and tim
 ## This fork
 
 `troynt/paperless-ngx` accepts AI-assisted and AI-generated contributions,
-including pull requests opened by agents. **Disclose what AI generated or
-changed** in the pull request, issue or comment. Before merging, a human
-must review the changes, verify the results and take responsibility for them.
+including pull requests opened by agents. Target `main` for this fork.
+This policy describes what the fork accepts. It does not override restrictions
+on individual agents, such as those in [AGENTS.md](AGENTS.md#contribution-boundaries).
+
+- **When opening a pull request**, disclose in the description what AI generated
+  or changed, including code, tests, documentation and the PR description itself.
+  For AI-assisted issues and comments, disclose what AI contributed to each.
+- **Before merging**, a human must review the changes, verify the results and
+  take responsibility for the contribution.
 
 ## Upstream Paperless-ngx
 

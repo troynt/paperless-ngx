@@ -4,9 +4,21 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before working on this repository, espec
 
 ## Contribution boundaries
 
-- Do not open or submit pull requests, including "on behalf of" a human. The project does not accept PRs from AI agents. Prepare local changes for a human to review, verify, and submit personally.
-- The project does not accept PRs that are entirely or mostly AI-derived. Human submission and disclosure do not override this rule.
-- AI-generated content must be clearly disclosed as described in the contributing guidelines. When handing work back to a human, identify what was generated or changed with AI assistance so they can disclose it accurately.
+Check the destination repository before preparing a pull request. In PR descriptions, issues, comments and handoffs, clearly disclose what AI generated or changed, including code, tests, documentation and the PR description itself.
+
+### This fork (`troynt/paperless-ngx`)
+
+- Target `main` for all changes. The [fork's AI policy](CONTRIBUTING.md#this-fork) accepts AI-generated contributions and PRs opened by agents at the user's request.
+- Before merging, a human must review the changes, verify the results and take responsibility for the contribution.
+
+### Upstream (`paperless-ngx/paperless-ngx`)
+
+- Follow the [upstream AI policy](CONTRIBUTING.md#upstream-paperless-ngx). Do not open or submit upstream PRs, including on behalf of a human. A human contributor must personally review, verify and submit the work.
+- Upstream does not accept PRs that are entirely or mostly AI-derived. Human submission and disclosure do not override this rule.
+- Base upstream functional changes on `dev`; documentation-only changes may target `main`.
+
+### Collaboration and issue reports
+
 - Trust matters. Encourage first-time contributors to discuss their proposed change before preparing a PR, especially for large changes or changes involving AI-generated code. New features and enhancements should almost always target an existing feature request with community interest and discussion.
 - The project prefers thoughtful, well-described ideas to AI-generated pull requests. Help contributors describe their problem, use case, desired behavior, and who would benefit. An implementation is not required for a valuable contribution, and a flawed implementation can obscure a useful idea before it receives proper discussion.
 - AI tools have lowered the effort needed to produce a PR, but reviewing and maintaining it still requires substantial work. Encourage discussion of the idea before investing in implementation and review.
@@ -33,7 +45,6 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before working on this repository, espec
 - `src-ui/`: Angular front end, managed with `pnpm`.
 - `docs/`: Documentation.
 - `docker/` and `scripts/`: Deployment and development tooling.
-- Base functional changes on `dev`; documentation-only changes may target `main`.
 
 Follow [the development documentation](docs/development.md) for environment setup and testing. Common checks after setup are:
 
@@ -41,4 +52,4 @@ Follow [the development documentation](docs/development.md) for environment setu
 - Front end: run `pnpm test` and `pnpm lint` from `src-ui/`.
 - Formatting and other pre-commit checks: run `uv run prek run --files <changed-files>` from the repository root.
 
-When handing work back, summarize the changes, the checks actually run and their results, and any remaining uncertainty. Clearly state when a check could not be run; do not claim verification that did not happen. The human contributor must understand and independently verify the contribution before submitting it.
+When handing work back, summarize the changes, the checks actually run and their results, and any remaining uncertainty. Clearly state when a check could not be run; do not claim verification that did not happen.
