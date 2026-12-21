@@ -1,5 +1,10 @@
 # Contributing
 
+In `troynt/paperless-ngx`, target `main` for fork changes. The fork does not
+automatically close pull requests or issues based on AI usage. Please disclose
+AI assistance. The branch, release, translation and automatic maintenance
+instructions below describe the upstream Paperless-ngx project.
+
 If you feel like contributing to the project, please do! Bug fixes and improvements are always welcome.
 
 ⚠️ Please note: Pull requests that implement a new feature or enhancement _should almost always target an existing feature request_ with evidence of community interest and discussion. This is in order to balance the work of implementing and maintaining new features / enhancements. Pull requests that are opened without meeting this requirement may not be merged.
