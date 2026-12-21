@@ -1,5 +1,5 @@
 import { NgClass, NgTemplateOutlet } from '@angular/common'
-import { Component, inject } from '@angular/core'
+import { Component, effect, inject, signal } from '@angular/core'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { RouterModule } from '@angular/router'
 import {
@@ -34,9 +34,30 @@ import { ManagementListComponent } from '../management-list.component'
   ],
 })
 export class TagListComponent extends ManagementListComponent<Tag> {
+  private readonly counts = signal<Record<number, number>>({})
+
   constructor() {
     super()
-    this.service = inject(TagService)
+    const tagService = inject(TagService)
+    this.service = tagService
+    effect((onCleanup) => {
+      const tags = this.data()
+      if (this.loading() || !tags.length || tags[0].document_count != null) {
+        return
+      }
+      this.counts.set({})
+      const request = tagService
+        .getDocumentCounts(this.getSelectableIDs(tags))
+        .subscribe({
+          next: (counts) => this.counts.set(counts),
+          error: (error) =>
+            this.toastService.showError(
+              $localize`Failed to load tag document counts.`,
+              error
+            ),
+        })
+      onCleanup(() => request.unsubscribe())
+    })
     this.editDialogComponent = TagEditDialogComponent
     this.filterRuleType = FILTER_HAS_TAGS_ALL
     this.typeName = $localize`tag`
@@ -63,7 +84,13 @@ export class TagListComponent extends ManagementListComponent<Tag> {
     const params = this.nameFilter?.length
       ? extraParams
       : { ...extraParams, is_root: true }
-    super.reloadData(params)
+    super.reloadData(params, {
+      include_document_count: this.sortField() === 'document_count',
+    })
+  }
+
+  override getDocumentCount(tag: Tag): number | undefined {
+    return tag.document_count ?? this.counts()[tag.id]
   }
 
   filterData(data: Tag[]) {

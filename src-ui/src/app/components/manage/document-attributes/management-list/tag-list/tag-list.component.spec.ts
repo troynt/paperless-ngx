@@ -1,6 +1,9 @@
 import { DatePipe } from '@angular/common'
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http'
-import { provideHttpClientTesting } from '@angular/common/http/testing'
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { NgbPaginationModule } from '@ng-bootstrap/ng-bootstrap'
@@ -8,6 +11,7 @@ import { of } from 'rxjs'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
 import { SortableDirective } from 'src/app/directives/sortable.directive'
 import { TagService } from 'src/app/services/rest/tag.service'
+import { environment } from 'src/environments/environment'
 import { PageHeaderComponent } from '../../../../common/page-header/page-header.component'
 import { TagListComponent } from './tag-list.component'
 
@@ -103,7 +107,7 @@ describe('TagListComponent', () => {
       undefined,
       undefined,
       true,
-      { is_root: true }
+      { is_root: true, include_document_count: false }
     )
   })
 
@@ -118,8 +122,34 @@ describe('TagListComponent', () => {
       undefined,
       'Tag',
       true,
-      null
+      { include_document_count: false }
     )
+  })
+
+  it('shows tags before counts and cancels obsolete counts on reload', () => {
+    const http = TestBed.inject(HttpTestingController)
+    const url = `${environment.apiBaseUrl}tags/document_counts/`
+    const initial = http.expectOne(`${url}?id__in=1,2,3`)
+    expect(component.loading()).toBe(false)
+    expect(component.getDocumentCount(component.data()[0])).toBeUndefined()
+
+    const child = { id: 5, name: 'Child', parent: 4 }
+    const parent = { id: 4, name: 'Parent', children: [child] }
+    listFilteredSpy.mockReturnValueOnce(of({ count: 1, results: [parent] }))
+    component.reloadData()
+    fixture.detectChanges()
+    expect(initial.cancelled).toBe(true)
+    http.expectOne(`${url}?id__in=4,5`).flush({ 4: 0, 5: 7 })
+    expect(component.getDocumentCount(parent)).toBe(0)
+    expect(component.getDocumentCount(child)).toBe(7)
+
+    listFilteredSpy.mockReturnValueOnce(
+      of({ count: 1, results: [{ ...parent, document_count: 9 }] })
+    )
+    component.onSort({ column: 'document_count', reverse: true })
+    fixture.detectChanges()
+    expect(component.getDocumentCount(component.data()[0])).toBe(9)
+    http.verify()
   })
 
   it('should include child tags when selecting all', () => {
