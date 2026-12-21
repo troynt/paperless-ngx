@@ -366,8 +366,10 @@ If you want to build the documentation locally, this is how you do it:
 
 ## Building the Docker image {#docker_build}
 
-In the `troynt/paperless-ngx` fork, pushes to `performance` publish
-`ghcr.io/troynt/paperless-ngx:performance` for Linux AMD64 and ARM64.
+In the `troynt/paperless-ngx` fork, each `performance` build publishes the
+same Linux AMD64 and ARM64 image under two tags. Use
+`ghcr.io/troynt/paperless-ngx:performance` to follow the branch or replace
+`performance` with the full 40-character Git commit SHA to select a revision.
 The web interface shows `#performance` next to the version.
 
 The docker image is primarily built by the GitHub actions workflow, but
