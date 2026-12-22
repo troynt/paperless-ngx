@@ -14,9 +14,10 @@ let subscription: Subscription
 
 export const commonAbstractNameFilterPaperlessServiceTests = (
   endpoint,
-  ServiceClass
+  ServiceClass,
+  listAllParams = ''
 ) => {
-  commonAbstractPaperlessServiceTests(endpoint, ServiceClass)
+  commonAbstractPaperlessServiceTests(endpoint, ServiceClass, listAllParams)
 
   describe(`Common name filter service tests for ${endpoint}`, () => {
     test('should call appropriate api endpoint for list filtering', () => {

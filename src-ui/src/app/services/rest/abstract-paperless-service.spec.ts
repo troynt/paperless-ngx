@@ -12,13 +12,16 @@ let httpTestingController: HttpTestingController
 let service: AbstractPaperlessService<any>
 let subscription: Subscription
 
-export const commonAbstractPaperlessServiceTests = (endpoint, ServiceClass) => {
+export const commonAbstractPaperlessServiceTests = (
+  endpoint,
+  ServiceClass,
+  listAllParams = ''
+) => {
+  const listAllUrl = `${environment.apiBaseUrl}${endpoint}/?page=1&page_size=100000${listAllParams}`
   describe(`Common service tests for ${endpoint}`, () => {
     test('should call appropriate api endpoint for list all', () => {
       subscription = service.listAll().subscribe()
-      const req = httpTestingController.expectOne(
-        `${environment.apiBaseUrl}${endpoint}/?page=1&page_size=100000`
-      )
+      const req = httpTestingController.expectOne(listAllUrl)
       expect(req.request.method).toEqual('GET')
       req.flush([])
     })
@@ -68,9 +71,7 @@ export const commonAbstractPaperlessServiceTests = (endpoint, ServiceClass) => {
 
       // some services need to call listAll first
       subscription = service.listAll().subscribe()
-      let req = httpTestingController.expectOne(
-        `${environment.apiBaseUrl}${endpoint}/?page=1&page_size=100000`
-      )
+      let req = httpTestingController.expectOne(listAllUrl)
       req.flush({
         results: [o],
       })
@@ -103,9 +104,7 @@ export const commonAbstractPaperlessServiceTests = (endpoint, ServiceClass) => {
       subscription = service
         .getCachedMany([1, 2, 3])
         .subscribe((objects) => (result = objects))
-      const req = httpTestingController.expectOne(
-        `${environment.apiBaseUrl}${endpoint}/?page=1&page_size=100000`
-      )
+      const req = httpTestingController.expectOne(listAllUrl)
       req.flush({
         count: 2,
         all: [1, 3],

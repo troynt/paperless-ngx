@@ -285,6 +285,18 @@ granted). You can pass the parameter `full_perms=true` to API calls to view the
 full permissions of objects in a format that mirrors the `set_permissions`
 parameter above.
 
+## Tag document counts
+
+`GET /api/tags/` includes `document_count` by default. Pass
+`?include_document_count=false` to skip counting for both top-level and nested
+tags. Ordering by `document_count` still calculates and returns counts.
+
+To load counts separately, use `GET /api/tags/document_counts/?id__in=12,34`.
+The response is an unpaginated map such as `{"12": 5, "34": 0}`. Only visible
+tags are included, and only documents visible to the requester are counted.
+Include child IDs explicitly if you need their counts. Without filters the
+endpoint returns counts for all visible tags.
+
 ## Bulk Editing
 
 The API supports various bulk-editing operations which are executed asynchronously.
