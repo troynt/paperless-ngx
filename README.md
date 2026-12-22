@@ -1,4 +1,4 @@
-# Paperless-ngx — troynt’s fork
+# Troy's Paperless-ngx Fork
 
 **[troynt/paperless-ngx](https://github.com/troynt/paperless-ngx)** is an independent fork of
 [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx), a self-hosted document archive.
