@@ -25,6 +25,7 @@ from documents.models import OcrTemplateZone
 from documents.models import PaperlessTask
 from documents.parsers import ParseError
 from documents.search import get_backend
+from documents.search.queue import drain_pending_updates
 from documents.signals import document_consumption_finished
 from documents.zone_ocr import ZoneExtraction
 from documents.zone_ocr import apply_zone_plans
@@ -323,6 +324,7 @@ class TestZoneOcrIndexing:
             "documents.views.execute_bulk_operation.apply_async",
             side_effect=run_inline,
         )
+        mocker.patch("documents.tasks.drain_search_index.apply_async")
         with django_capture_on_commit_callbacks(execute=True):
             if entry_point == "ingestion":
                 # The consumer writes the planned values, then sends the signal.
@@ -349,6 +351,7 @@ class TestZoneOcrIndexing:
             file_document.refresh_from_db()
             assert file_document.title == "Uploaded version"
             assert not file_document.custom_fields.exists()
+        drain_pending_updates()
         assert backend.search_ids("title:before", user=None) == []
         assert backend.search_ids("title:after", user=None) == [document.pk]
         assert backend.search_ids("custom_fields.value:INV42", user=None) == [

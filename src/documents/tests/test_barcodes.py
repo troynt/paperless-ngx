@@ -25,6 +25,7 @@ from documents.models import Document
 from documents.models import DocumentBarcode
 from documents.models import Tag
 from documents.plugins.base import StopConsumeTaskError
+from documents.search.queue import drain_pending_updates
 from documents.tests.utils import ConsumeTaskMixin
 from documents.tests.utils import SampleDirMixin
 from paperless.config import BarcodeConfig
@@ -1402,6 +1403,7 @@ class TestBarcodeValues:
         assert response.data["barcodes"] == SAMPLE_VALUES
         response = admin_client.get(f"/api/documents/{document.pk}/")
         assert "barcodes" not in response.data
+        drain_pending_updates()
         response = admin_client.get("/api/documents/?query=barcodes:invoice")
         assert [x["id"] for x in response.data["results"]] == [document.pk]
         response = admin_client.get("/api/documents/?query=invoice")
@@ -1495,6 +1497,10 @@ class TestBarcodeValues:
             - The metadata and the search use those of the newest version
         """
         root = consume_sample("barcode-qr-url.pdf")
+        drain_pending_updates()
+        response = admin_client.get("/api/documents/?query=barcodes:invoice")
+        assert [x["id"] for x in response.data["results"]] == [root.pk]
+
         version = consume_sample("barcode-128-custom.pdf", root_document_id=root.pk)
         assert version.root_document == root
         assert _stored(version) == [
@@ -1505,6 +1511,7 @@ class TestBarcodeValues:
 
         response = admin_client.get(f"/api/documents/{root.pk}/metadata/")
         assert [x["value"] for x in response.data["barcodes"]] == ["CUSTOM BARCODE"]
+        drain_pending_updates()
         response = admin_client.get('/api/documents/?query=barcodes:"custom barcode"')
         assert [x["id"] for x in response.data["results"]] == [root.pk]
         response = admin_client.get("/api/documents/?query=barcodes:invoice")

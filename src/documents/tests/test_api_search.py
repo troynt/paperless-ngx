@@ -25,6 +25,7 @@ from documents.models import Tag
 from documents.models import Workflow
 from documents.search import get_backend
 from documents.search import reset_backend
+from documents.search.queue import drain_pending_updates
 from documents.views import DocumentViewSet
 from paperless_mail.models import MailAccount
 from paperless_mail.models import MailRule
@@ -144,6 +145,8 @@ class TestDocumentSearchApi(DirectoriesMixin, APITestCase):
         self.assertEqual(self.client.get("/api/documents/?query=shop").data["count"], 1)
 
         self.client.delete(f"/api/documents/{doc.pk}/")
+        drain_pending_updates()
+        self.assertEqual(get_backend().search_ids("shop", user=None), [])
         self.assertEqual(self.client.get("/api/documents/?query=shop").data["count"], 0)
 
         response = self.client.post(
@@ -152,6 +155,7 @@ class TestDocumentSearchApi(DirectoriesMixin, APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+        drain_pending_updates()
         self.assertEqual(self.client.get("/api/documents/?query=shop").data["count"], 1)
 
     def test_simple_text_search(self) -> None:

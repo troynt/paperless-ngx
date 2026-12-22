@@ -17,6 +17,7 @@ from documents.models import CustomField
 from documents.models import CustomFieldInstance
 from documents.models import Document
 from documents.models import DocumentType
+from documents.models import PendingIndexUpdate
 from documents.models import SavedViewFilterRule
 from documents.models import StoragePath
 from documents.models import Tag
@@ -68,13 +69,17 @@ class TestApiObjects(DirectoriesMixin, APITestCase):
             rule_type=6,
             value=str(self.tag1.pk),
         )
-        with self.captureOnCommitCallbacks(execute=True):
+        with (
+            mock.patch("documents.tasks.drain_search_index.apply_async"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             response = self.client.post(
                 f"/api/tags/{self.tag2.pk}/merge/",
                 {"source_ids": [self.tag1.pk, self.tag3.pk]},
                 format="json",
             )
         assert response.status_code == 204
+        assert PendingIndexUpdate.objects.get().pk == doc.pk
         assert update.call_args.kwargs["kwargs"]["document_ids"] == [doc.pk]
         for item in (doc, trash):
             assert set(item.tags.all()) == {parent, self.tag2}
@@ -101,6 +106,23 @@ class TestApiObjects(DirectoriesMixin, APITestCase):
         )
         assert response.status_code == 200
         assert set(new_doc.tags.all()) == {parent, self.tag2}
+
+    def test_merge_rolls_back_if_index_queue_fails(self) -> None:
+        doc = DocumentFactory(correspondent=self.c1)
+        with (
+            mock.patch(
+                "documents.metadata_merge.queue_index_updates",
+                side_effect=RuntimeError("queue unavailable"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "queue unavailable"),
+        ):
+            self.client.post(
+                f"/api/correspondents/{self.c2.pk}/merge/",
+                {"source_ids": [self.c1.pk]},
+                format="json",
+            )
+        doc.refresh_from_db()
+        self.assertEqual(doc.correspondent_id, self.c1.pk)
 
     def test_merge_single_value_metadata_and_old_upload_ids(self) -> None:
         doc = DocumentFactory(correspondent=self.c1, document_type=self.dt1)

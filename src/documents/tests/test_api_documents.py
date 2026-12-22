@@ -40,6 +40,7 @@ from documents.models import Document
 from documents.models import DocumentType
 from documents.models import MatchingModel
 from documents.models import Note
+from documents.models import PendingIndexUpdate
 from documents.models import SavedView
 from documents.models import ShareLink
 from documents.models import StoragePath
@@ -49,6 +50,7 @@ from documents.models import Workflow
 from documents.models import WorkflowAction
 from documents.models import WorkflowTrigger
 from documents.search import get_backend
+from documents.search.queue import drain_pending_updates
 from documents.signals.handlers import run_workflows
 from documents.tests.utils import ConsumeTaskMixin
 from documents.views import DocumentViewSet
@@ -71,6 +73,33 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
         self.user = UserFactory(username="temp_admin", superuser=True)
         self.client.force_authenticate(user=self.user)
         cache.clear()
+
+    def test_detail_edit_rolls_back_when_queue_write_fails(self) -> None:
+        doc = DocumentFactory(title="original")
+        with (
+            mock.patch(
+                "documents.views.queue_index_updates",
+                side_effect=RuntimeError("queue unavailable"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "queue unavailable"),
+        ):
+            self.client.patch(f"/api/documents/{doc.pk}/", {"title": "changed"})
+        doc.refresh_from_db()
+        self.assertEqual(doc.title, "original")
+
+    def test_detail_edit_remains_queued_when_workflow_fails(self) -> None:
+        doc = DocumentFactory(title="original")
+        with (
+            mock.patch(
+                "documents.views.document_updated.send",
+                side_effect=RuntimeError("workflow failed"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "workflow failed"),
+        ):
+            self.client.patch(f"/api/documents/{doc.pk}/", {"title": "changed"})
+        doc.refresh_from_db()
+        self.assertEqual(doc.title, "changed")
+        self.assertTrue(PendingIndexUpdate.objects.filter(pk=doc.pk).exists())
 
     def test_detail_save_indexes_final_workflow_state(self) -> None:
         viewer = UserFactory()
@@ -115,6 +144,7 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
                 )
                 # Check the index directly: the API's DB permission filtering
                 # would otherwise hide stale grants and trashed index entries.
+                drain_pending_updates()
                 self.assertEqual(
                     list(backend.search_ids("distinctiveword", user=viewer)),
                     [doc.pk] if grant else [],

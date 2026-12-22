@@ -12,6 +12,7 @@ from typing import cast
 
 import tantivy
 from django.conf import settings
+from filelock import FileLock
 from whoosh_compat import FieldKind
 
 from documents.search._fields import PUBLIC_FIELDS
@@ -282,6 +283,11 @@ def needs_rebuild(index_dir: Path) -> bool:
     return _settings_mismatch(index_dir)
 
 
+def index_lock_path(index_dir: Path) -> Path:
+    # A rebuild removes every file inside the index, including any lock there.
+    return index_dir.with_name(f".{index_dir.name}.tantivy.lock")
+
+
 @contextmanager
 def rebuild_in_progress(index_dir: Path) -> Iterator[None]:
     """
@@ -291,10 +297,12 @@ def rebuild_in_progress(index_dir: Path) -> Iterator[None]:
     no try/finally: an exception must leave the marker behind so the next
     needs_rebuild() check retries the rebuild.
     """
-    marker = index_dir / REBUILD_MARKER
-    marker.touch()
-    yield
-    marker.unlink(missing_ok=True)
+    with FileLock(index_lock_path(index_dir)):
+        _wipe_index(index_dir)
+        marker = index_dir / REBUILD_MARKER
+        marker.touch()
+        yield
+        marker.unlink(missing_ok=True)
 
 
 def _settings_mismatch(index_dir: Path) -> bool:
@@ -311,10 +319,10 @@ def _settings_mismatch(index_dir: Path) -> bool:
     Repopulating is the job of ``document_index reindex``.
     """
     settings_file = index_dir / ".index_settings.json"
-    if not settings_file.exists():
-        return True
     try:
         data = json.loads(settings_file.read_text())
+        if not isinstance(data, dict):
+            return True
         if data.get("schema_version") != SCHEMA_VERSION:
             logger.info("Search index schema version mismatch - rebuilding.")
             return True
@@ -324,7 +332,7 @@ def _settings_mismatch(index_dir: Path) -> bool:
         if data.get("schema_fingerprint") != schema_fingerprint():
             logger.info("Search index schema fingerprint mismatch - rebuilding.")
             return True
-    except ValueError:
+    except (FileNotFoundError, ValueError):
         return True
     return False
 
@@ -339,6 +347,11 @@ def wipe_index(index_dir: Path) -> None:
     Args:
         index_dir: Path to the search index directory to clear
     """
+    with FileLock(index_lock_path(index_dir)):
+        _wipe_index(index_dir)
+
+
+def _wipe_index(index_dir: Path) -> None:
     index_dir.mkdir(parents=True, exist_ok=True)
     for child in index_dir.iterdir():
         if child.is_dir():
@@ -361,7 +374,11 @@ def _write_sentinels(index_dir: Path) -> None:
     )
 
 
-def open_or_rebuild_index(index_dir: Path | None = None) -> tantivy.Index:
+def open_or_rebuild_index(
+    index_dir: Path | None = None,
+    *,
+    lock_timeout: float = 30,
+) -> tantivy.Index:
     """
     Open the Tantivy index, creating or rebuilding as needed.
 
@@ -383,23 +400,23 @@ def open_or_rebuild_index(index_dir: Path | None = None) -> tantivy.Index:
             "created. Run 'document_index reindex' to index existing documents.",
             index_dir,
         )
-    if _settings_mismatch(index_dir):
-        wipe_index(index_dir)
-        idx = tantivy.Index(build_schema(), path=str(index_dir))
-        _write_sentinels(index_dir)
-        # Empty but stamped as current, see the corrupted-index case below.
-        (index_dir / REBUILD_MARKER).touch()
-        return idx
-    try:
-        return tantivy.Index.open(str(index_dir))
-    except ValueError:
-        logger.exception(
-            "Search index is corrupted or incomplete. A new, empty index was "
-            "created, but existing documents are not indexed yet. "
-            "They will be reindexed on the next startup, or run "
-            "'document_index reindex' to do so now.",
-        )
-        wipe_index(index_dir)
+    if not _settings_mismatch(index_dir):
+        try:
+            return tantivy.Index.open(str(index_dir))
+        except ValueError:
+            logger.warning("Cannot open search index; checking again under writer lock")
+
+    # Another process may have finished rebuilding while we waited.
+    with FileLock(index_lock_path(index_dir), timeout=lock_timeout):
+        if not _settings_mismatch(index_dir):
+            try:
+                return tantivy.Index.open(str(index_dir))
+            except ValueError:
+                logger.exception(
+                    "Search index is corrupted or incomplete. Creating an empty "
+                    "index; restart or run 'document_index reindex' to repopulate it.",
+                )
+        _wipe_index(index_dir)
         idx = tantivy.Index(build_schema(), path=str(index_dir))
         _write_sentinels(index_dir)
         # The new index is stamped as current but is empty. Flag it so the next

@@ -157,6 +157,34 @@ request it reports the median of seven warm, in-process requests and counts SQL
 queries separately. Compare runs on the same machine and database backend.
 The measurements include JSON rendering but exclude setup and network latency.
 
+### Benchmarking search index writes
+
+From `src/`, compare the original direct writes with the queued writer:
+
+```shell
+uv run pytest -o addopts= -qs --no-migrations paperless_testing/benchmark_search_index.py
+```
+
+The benchmark uses Django's test database and a fresh temporary Tantivy index
+per run. It compares individual writes, repeated updates, an already-batched
+bulk write and a single write with a three-second lock. The 200-document
+bulk write fits in one batch. The queued writer starts immediately and must
+retry in the lock contention case. Each row reports the
+median of three runs. **Caller** measures how long the producer waits for the
+whole workload. **Active** sums producer and worker time, which can overlap,
+excluding retry delays. **Searchable** measures wall time through a query verifying every expected
+ID appears exactly once. **Commits** counts successful writer batches;
+**Retries** counts batches rescheduled after lock contention.
+
+By default the benchmark uses an in-memory cache. Set `PAPERLESS_BENCHMARK_REDIS`
+to a disposable Redis URL to include wake-up deduplication and the writer lease.
+The benchmark delivers Celery tasks to one worker thread as edits commit,
+honoring retry countdowns. It verifies that the worker starts before the
+producer finishes each burst. SQLite uses a temporary file so the two
+connections can use WAL. Results exclude broker delivery latency, unrelated
+worker load, document creation and OCR. Compare results on the same filesystem
+and database backend; these are not production ingestion timings.
+
 ### Benchmarking PDF processing
 
 From `src/`, run `uv run python -m paperless_testing.benchmark_pdf`.

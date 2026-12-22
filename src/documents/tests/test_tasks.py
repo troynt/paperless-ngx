@@ -16,6 +16,7 @@ from documents import tasks
 from documents.models import Correspondent
 from documents.models import Document
 from documents.models import DocumentType
+from documents.models import PendingIndexUpdate
 from documents.models import Tag
 from documents.models import WorkflowAction
 from documents.sanity_checker import SanityCheckFailedException
@@ -185,6 +186,7 @@ class TestBulkUpdate(DirectoriesMixin, TestCase):
         )
 
         tasks.bulk_update_documents([doc1.pk])
+        self.assertTrue(PendingIndexUpdate.objects.filter(pk=doc1.pk).exists())
 
 
 class TestEmptyTrashTask(DirectoriesMixin, FileSystemAssertsMixin, TestCase):
@@ -293,11 +295,25 @@ class TestUpdateContent(DirectoriesMixin, TestCase):
         )
         return root, version
 
+    def test_queue_failure_rolls_back_ocr_content(self) -> None:
+        _, version = self._create_root_with_version()
+        with (
+            mock.patch(
+                "documents.tasks.queue_index_updates",
+                side_effect=RuntimeError("queue unavailable"),
+            ) as enqueue,
+            self.assertLogs("paperless.tasks", level="ERROR"),
+        ):
+            tasks.update_document_content_maybe_archive_file(version.pk)
+        enqueue.assert_called_once()
+        version.refresh_from_db()
+        self.assertEqual(version.content, "my document")
+
     @mock.patch("documents.tasks.clear_document_caches")
-    @mock.patch("documents.search.get_backend")
+    @mock.patch("documents.tasks.queue_index_updates")
     def test_update_content_version_clears_caches_for_root(
         self,
-        mock_get_backend: mock.Mock,
+        queue_updates: mock.Mock,
         mock_clear_caches: mock.Mock,
     ) -> None:
         """
@@ -319,7 +335,7 @@ class TestUpdateContent(DirectoriesMixin, TestCase):
             "my document",
         )
         self.assertEqual(Document.objects.get(pk=root.pk).content, "root content")
-        mock_get_backend.return_value.add_or_update.assert_called_once()
+        queue_updates.assert_called_once_with([root.pk])
         mock_clear_caches.assert_has_calls(
             [mock.call(version.pk), mock.call(root.pk)],
         )
@@ -523,6 +539,7 @@ class TestApplyAISuggestionsTask(DirectoriesMixin, TestCase):
             ai_suggestion_fields=[WorkflowAction.AISuggestionField.TITLE],
         )
 
+    @override_settings(AI_ENABLED=True)
     def test_reindexes_without_sending_document_updated(self) -> None:
         """
         GIVEN:
@@ -535,20 +552,42 @@ class TestApplyAISuggestionsTask(DirectoriesMixin, TestCase):
               workflows, which for this action means queueing another LLM
               query for a document it just changed, forever
         """
+        self.action.ai_overwrite_existing = True
+        self.action.save()
         with (
             mock.patch(
-                "documents.workflows.ai.apply_ai_suggestions_to_document",
-                return_value=["title"],
+                "documents.workflows.ai.get_ai_document_classification",
+                return_value={"title": "Changed"},
             ),
-            mock.patch("documents.tasks.index_document") as index_document,
             mock.patch("documents.tasks.clear_document_caches") as clear_caches,
             mock.patch("documents.tasks.document_updated") as document_updated,
         ):
             tasks.apply_ai_suggestions(self.action.pk, self.doc.pk)
 
-        index_document.delay.assert_called_once_with(self.doc.pk)
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.title, "Changed")
+        self.assertTrue(PendingIndexUpdate.objects.filter(pk=self.doc.pk).exists())
         clear_caches.assert_called_once_with(self.doc.pk)
         document_updated.send.assert_not_called()
+
+    @override_settings(AI_ENABLED=True)
+    def test_ai_metadata_rolls_back_on_queue_failure(self) -> None:
+        self.action.ai_overwrite_existing = True
+        self.action.save()
+        with (
+            mock.patch(
+                "documents.workflows.ai.get_ai_document_classification",
+                return_value={"title": "Changed"},
+            ),
+            mock.patch(
+                "documents.workflows.ai.queue_index_updates",
+                side_effect=RuntimeError("queue unavailable"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "queue unavailable"),
+        ):
+            tasks.apply_ai_suggestions(self.action.pk, self.doc.pk)
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.title, "doc")
 
     def test_no_changes_skips_reindex(self) -> None:
         """
@@ -564,11 +603,10 @@ class TestApplyAISuggestionsTask(DirectoriesMixin, TestCase):
                 "documents.workflows.ai.apply_ai_suggestions_to_document",
                 return_value=[],
             ),
-            mock.patch("documents.tasks.index_document") as index_document,
         ):
             tasks.apply_ai_suggestions(self.action.pk, self.doc.pk)
 
-        index_document.delay.assert_not_called()
+        self.assertFalse(PendingIndexUpdate.objects.exists())
 
     @override_settings(AI_ENABLED=True, LLM_EMBEDDING_BACKEND="huggingface")
     def test_updates_llm_index_when_enabled(self) -> None:
@@ -586,7 +624,6 @@ class TestApplyAISuggestionsTask(DirectoriesMixin, TestCase):
                 "documents.workflows.ai.apply_ai_suggestions_to_document",
                 return_value=["title"],
             ),
-            mock.patch("documents.tasks.index_document"),
             mock.patch(
                 "documents.tasks.update_document_in_llm_index",
             ) as update_in_llm_index,

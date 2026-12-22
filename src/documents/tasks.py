@@ -65,7 +65,8 @@ from documents.plugins.base import StopConsumeTaskError
 from documents.plugins.helpers import ProgressManager
 from documents.plugins.helpers import ProgressStatusOptions
 from documents.sanity_checker import SanityCheckFailedException
-from documents.search._backend import SearchIndexLockError
+from documents.search.queue import drain_pending_updates
+from documents.search.queue import queue_index_updates
 from documents.signals import document_updated
 from documents.signals.handlers import cleanup_document_deletion
 from documents.signals.handlers import run_workflows
@@ -96,58 +97,21 @@ def index_optimize() -> None:
     )
 
 
-@shared_task(
-    bind=True,
-    ignore_result=True,
-    autoretry_for=(SearchIndexLockError,),
-    max_retries=5,
-    retry_backoff=60,
-    retry_jitter=True,
-)
-def index_document(self, document_id: int) -> None:
-    """
-    Deferred single-document index write.
-
-    Used as a self-healing fallback when add_or_update() exhausts its lock retry
-    budget during high-concurrency consumption. Runs via batch_update() directly
-    to avoid re-entering the deferred scheduling path in add_or_update().
-
-    If the document was deleted before this task runs, it exits cleanly.
-    """
-    from documents.search import get_backend
-
-    try:
-        document = Document.objects.get(pk=document_id)
-    except Document.DoesNotExist:
-        logger.info(
-            "index_document: document %d no longer exists; skipping",
-            document_id,
-        )
-        return
-    with get_backend().batch_update() as batch:
-        batch.add_or_update(document)
+@shared_task(ignore_result=True)
+def drain_search_index(*, wake_token: int | None = None) -> None:
+    drain_pending_updates(wake_token=wake_token)
 
 
-@shared_task(
-    bind=True,
-    ignore_result=True,
-    autoretry_for=(SearchIndexLockError,),
-    max_retries=5,
-    retry_backoff=60,
-    retry_jitter=True,
-)
-def remove_document_from_index(self, doc_id: int) -> None:
-    """
-    Deferred single-document index removal.
+@shared_task(ignore_result=True)
+def index_document(document_id: int) -> None:
+    """Accept deferred writes published before the upgrade."""
+    queue_index_updates([document_id])
 
-    Used as a self-healing fallback when remove() exhausts its lock retry budget.
-    Operates only on the Tantivy index; no database lookup required.
-    If the document has already been removed, the term-query delete is a no-op.
-    """
-    from documents.search import get_backend
 
-    with get_backend().batch_update() as batch:
-        batch.remove(doc_id)
+@shared_task(ignore_result=True)
+def remove_document_from_index(doc_id: int) -> None:
+    """Reconcile old removal messages rather than deleting a restored document."""
+    queue_index_updates([doc_id])
 
 
 def has_automatic_matching_items() -> bool:
@@ -320,7 +284,6 @@ def sanity_check(*, raise_on_error: bool = True) -> str:
 @shared_task
 def bulk_update_documents(document_ids) -> None:
     from documents.file_moves import flush_pending_file_moves
-    from documents.search import get_backend
 
     document_ids = list(document_ids)
     # Bulk edits write through querysets and relation tables, which skip
@@ -328,9 +291,8 @@ def bulk_update_documents(document_ids) -> None:
     # edit here, before the signals and notifications below read the documents.
     Document.objects.filter(id__in=document_ids).update(modified=timezone.now())
     # Annotated so the signal handlers below (e.g. matching) don't query the
-    # versions of each document. Indexing re-queries and re-annotates its own
-    # copy via add_or_update_ids() below, after these signals (and any
-    # workflow they trigger) have had a chance to mutate the documents.
+    # versions of each document. Queue the final state again after workflows
+    # in case the initial metadata edit has already been indexed.
     documents = annotate_effective_content(
         Document.objects.filter(id__in=document_ids),
     )
@@ -364,8 +326,7 @@ def bulk_update_documents(document_ids) -> None:
         # edit making steady progress.
         flush_pending_file_moves()
 
-    with get_backend().batch_update() as batch:
-        batch.add_or_update_ids(document_ids)
+    queue_index_updates(document_ids)
 
     ai_config = AIConfig()
     if ai_config.llm_index_enabled:
@@ -522,6 +483,7 @@ def update_document_content_maybe_archive_file(
                         modified=timezone.now(),
                     )
 
+                queue_index_updates([document.root_document_id or document.pk])
                 if parser.get_archive_path():
                     create_source_path_directory(document.archive_path)
                     shutil.move(parser.get_archive_path(), document.archive_path)
@@ -540,13 +502,6 @@ def update_document_content_maybe_archive_file(
                 shutil.move(thumbnail, document.thumbnail_path)
 
             document.refresh_from_db()
-            logger.info(
-                f"Updating index for document {document_id} ({document.archive_checksum})",
-            )
-            from documents.search import get_backend
-
-            get_backend().add_or_update(document)
-
             ai_config = AIConfig()
             if ai_config.llm_index_enabled:
                 from paperless_ai.indexing import llm_index_add_or_update_document
@@ -931,7 +886,6 @@ def apply_ai_suggestions(self, action_id: int, document_id: int) -> None:
 
     # No document_updated signal to avoid loop
     clear_document_caches(document.pk)
-    index_document.delay(document.pk)
 
     ai_config = AIConfig()
     if ai_config.llm_index_enabled:

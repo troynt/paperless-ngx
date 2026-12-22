@@ -17,6 +17,7 @@ from documents.models import OcrTemplate
 from documents.models import PaperlessTask
 from documents.permissions import has_document_operation_permissions
 from documents.permissions import has_perms_owner_aware
+from documents.search.queue import queue_index_updates
 from documents.tasks import bulk_update_documents
 
 MODIFIED_FIELDS = {
@@ -169,6 +170,8 @@ def execute_bulk_operation(
             else {}
         )
         method(document_ids, **parameters, update_callback=affected_ids.extend)
+        # The follow-up task may fail before it can queue the final workflow state.
+        queue_index_updates(affected_ids)
         if settings.AUDIT_LOG_ENABLED and modified_field:
             from auditlog.models import LogEntry
 

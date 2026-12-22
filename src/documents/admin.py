@@ -1,5 +1,7 @@
 from django.conf import settings
 from django.contrib import admin
+from django.db import transaction
+from django.db.models.functions import Coalesce
 from guardian.admin import GuardedModelAdmin
 
 from documents.models import Correspondent
@@ -15,6 +17,7 @@ from documents.models import ShareLink
 from documents.models import ShareLinkBundle
 from documents.models import StoragePath
 from documents.models import Tag
+from documents.search.queue import queue_index_updates
 from documents.tasks import update_document_parent_tags
 
 if settings.AUDIT_LOG_ENABLED:
@@ -99,24 +102,21 @@ class DocumentAdmin(GuardedModelAdmin):
         return Document.global_objects.all()
 
     def delete_queryset(self, request, queryset):
-        from documents.search import get_backend
-
-        with get_backend().batch_update() as batch:
-            for o in queryset:
-                batch.remove(o.pk)
-        super().delete_queryset(request, queryset)
+        with transaction.atomic():
+            root_ids = list(
+                queryset.values_list(Coalesce("root_document_id", "pk"), flat=True),
+            )
+            super().delete_queryset(request, queryset)
+            queue_index_updates(root_ids)
 
     def delete_model(self, request, obj):
-        from documents.search import get_backend
-
-        get_backend().remove(obj.pk)
+        doc_id = obj.root_document_id or obj.pk
         super().delete_model(request, obj)
+        queue_index_updates([doc_id])
 
     def save_model(self, request, obj, form, change):
-        from documents.search import get_backend
-
-        get_backend().add_or_update(obj)
         super().save_model(request, obj, form, change)
+        queue_index_updates([obj.root_document_id or obj.pk])
 
 
 class RuleInline(admin.TabularInline):

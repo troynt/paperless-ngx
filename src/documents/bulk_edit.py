@@ -40,9 +40,9 @@ from documents.models import Tag
 from documents.permissions import PermissionsSpec
 from documents.permissions import set_permissions_for_objects
 from documents.plugins.helpers import DocumentsStatusManager
+from documents.search.queue import queue_index_updates
 from documents.tasks import bulk_update_documents
 from documents.tasks import consume_file
-from documents.tasks import remove_document_from_index
 from documents.tasks import run_workflows_for_documents
 from documents.tasks import update_document_content_maybe_archive_file
 from documents.versioning import get_latest_version_for_root
@@ -416,13 +416,11 @@ def delete(doc_ids: list[int]) -> Literal["OK"]:
         )
         delete_ids = list({*doc_ids, *version_ids})
 
-        Document.objects.filter(id__in=delete_ids).delete(transaction_id=uuid.uuid4())
-
-        from documents.search import get_backend
-
-        with get_backend().batch_update() as batch:
-            for id in delete_ids:
-                batch.remove(id)
+        with transaction.atomic():
+            Document.objects.filter(id__in=delete_ids).delete(
+                transaction_id=uuid.uuid4(),
+            )
+            queue_index_updates(delete_ids)
 
         status_mgr = DocumentsStatusManager()
         status_mgr.send_documents_deleted(delete_ids)
@@ -795,21 +793,7 @@ def merge_as_versions(
                 },
             )
 
-    # One batch rather than a task each
-    from documents.search import SearchIndexLockError
-    from documents.search import get_backend
-
-    try:
-        with get_backend().batch_update() as batch:
-            for source_id in source_ids:
-                batch.remove(source_id)
-    except SearchIndexLockError:
-        logger.error(
-            f"Search index lock exhausted removing {source_ids}, "
-            f"scheduling deferred index removal",
-        )
-        for source_id in source_ids:
-            remove_document_from_index.apply_async(args=[source_id], countdown=60)
+        queue_index_updates([root_document_id, *source_ids])
 
     bulk_update_documents.apply_async(
         kwargs={"document_ids": [root_document_id]},

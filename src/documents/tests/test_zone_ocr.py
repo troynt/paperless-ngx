@@ -23,6 +23,7 @@ from documents.models import Document
 from documents.models import MatchingModel
 from documents.models import OcrTemplate
 from documents.models import OcrTemplateZone
+from documents.models import PendingIndexUpdate
 from documents.parsers import PageImageFormat
 from documents.parsers import ParseError
 from documents.versioning import get_root_document
@@ -66,7 +67,6 @@ if TYPE_CHECKING:
     from unittest.mock import MagicMock
 
     from django.contrib.auth.models import User
-    from pytest_django.fixtures import DjangoCaptureOnCommitCallbacks
     from pytest_django.fixtures import SettingsWrapper
     from pytest_mock import MockerFixture
 
@@ -846,6 +846,7 @@ class TestSavedZoneExtraction:
 
         assert [result.reason for result in results] == [None]
         assert Document.objects.get(pk=document.pk).modified > before
+        assert PendingIndexUpdate.objects.get().pk == document.pk
 
     def test_without_a_write_leaves_modified_untouched(
         self,
@@ -874,24 +875,17 @@ class TestSavedZoneExtraction:
 
         assert [result.reason for result in results] == [ZoneOcrReason.NO_VALUE]
         assert Document.objects.get(pk=document.pk).modified == before
+        assert not PendingIndexUpdate.objects.exists()
 
-    def test_successful_write_does_not_reindex_per_document(
+    def test_queue_failure_rolls_back_zone_metadata(
         self,
-        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+        mocker: MockerFixture,
         mock_zone_ocr_run: MagicMock,
         page: Path,
         document: Document,
         template: OcrTemplate,
     ) -> None:
-        """
-        GIVEN:
-            - A template that writes the title
-        WHEN:
-            - Zone extraction runs
-        THEN:
-            - The only on-commit callback is the deferred file move; reindexing
-              and other finishing is left to the caller
-        """
+        before = document.title, document.modified
         make_zone(template, "Title")
         mock_zone_ocr_run.return_value = subprocess.CompletedProcess(
             [],
@@ -899,13 +893,14 @@ class TestSavedZoneExtraction:
             stdout="value",
         )
 
-        with django_capture_on_commit_callbacks() as callbacks:
-            run_zone_extraction(document, templates=[template])
-
-        assert all(
-            callback.__qualname__.startswith("request_file_move")
-            for callback in callbacks
+        mocker.patch(
+            "documents.zone_ocr.queue_index_updates",
+            side_effect=RuntimeError("queue unavailable"),
         )
+        with pytest.raises(RuntimeError, match="queue unavailable"):
+            run_zone_extraction(document, templates=[template])
+        document.refresh_from_db()
+        assert (document.title, document.modified) == before
 
     def test_document_run_renders_each_page_once_across_templates(
         self,

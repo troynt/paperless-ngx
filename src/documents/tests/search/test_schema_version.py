@@ -266,6 +266,21 @@ class TestCorruptedIndex:
 
 
 class TestMissingIndexDirectory:
+    def test_settings_disappear_during_open(self, tmp_path: Path, mocker) -> None:
+        index_dir = tmp_path / "index"
+        open_or_rebuild_index(index_dir)
+        sentinel = index_dir / ".index_settings.json"
+        contents = sentinel.read_text()
+        read = mocker.patch.object(
+            type(sentinel),
+            "read_text",
+            side_effect=[FileNotFoundError(), contents],
+        )
+        wipe = mocker.patch("documents.search._schema._wipe_index")
+        open_or_rebuild_index(index_dir)
+        assert read.call_count == 2
+        wipe.assert_not_called()
+
     def test_missing_directory_gets_an_on_disk_index_flagged_for_reindex(
         self,
         tmp_path: Path,

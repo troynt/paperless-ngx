@@ -167,26 +167,23 @@ class TestMakeIndex:
         """Optimize command must execute without error (Tantivy handles optimization automatically)."""
         call_command("document_index", "optimize", skip_checks=True)
 
-    def test_reindex_recreate_wipes_index(self, mocker: MockerFixture) -> None:
-        """Reindex with --recreate must wipe the index before rebuilding."""
-        mock_wipe = mocker.patch(
-            "documents.management.commands.document_index.wipe_index",
-        )
-        mock_get_backend = mocker.patch(
-            "documents.management.commands.document_index.get_backend",
-        )
+    def test_reindex_recreate_wipes_unreadable_index(self, paperless_dirs) -> None:
+        from documents.search import get_backend
+
+        stale = paperless_dirs.index_dir / "obsolete"
+        stale.touch()
+        (paperless_dirs.index_dir / "meta.json").write_text("invalid")
+        doc = DocumentFactory(title="recreated")
         call_command("document_index", "reindex", recreate=True, skip_checks=True)
-        mock_wipe.assert_called_once()
-        mock_get_backend.return_value.rebuild.assert_called_once()
+        assert not stale.exists()
+        assert get_backend().search_ids("recreated", user=None) == [doc.pk]
 
     def test_reindex_without_recreate_does_not_wipe_index(
         self,
         mocker: MockerFixture,
     ) -> None:
         """Reindex without --recreate must not wipe the index."""
-        mock_wipe = mocker.patch(
-            "documents.management.commands.document_index.wipe_index",
-        )
+        mock_wipe = mocker.patch("documents.search._schema._wipe_index")
         mocker.patch(
             "documents.management.commands.document_index.get_backend",
         )
