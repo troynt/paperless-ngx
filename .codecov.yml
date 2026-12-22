@@ -13,19 +13,6 @@ component_management:
 # https://docs.codecov.com/docs/flags#step-2-flag-management-in-yaml
 # https://docs.codecov.com/docs/carryforward-flags
 flags:
-  # Backend Python versions
-  backend-python-3.11:
-    paths:
-      - src/**
-    carryforward: true
-  backend-python-3.12:
-    paths:
-      - src/**
-    carryforward: true
-  backend-python-3.13:
-    paths:
-      - src/**
-    carryforward: true
   backend-python-3.14:
     paths:
       - src/**
@@ -45,9 +32,6 @@ coverage:
     project:
       backend:
         flags:
-          - backend-python-3.11
-          - backend-python-3.12
-          - backend-python-3.13
           - backend-python-3.14
         paths:
           - src/**
@@ -64,9 +48,6 @@ coverage:
     patch:
       backend:
         flags:
-          - backend-python-3.11
-          - backend-python-3.12
-          - backend-python-3.13
           - backend-python-3.14
         paths:
           - src/**

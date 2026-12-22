@@ -1182,52 +1182,14 @@ class TestExportImport(
                     skip_checks=True,
                 )
 
-    def test_zstd_unavailable_raises_friendly_error(self) -> None:
+    def test_unavailable_compression_names_method(self) -> None:
         """
         GIVEN:
-            - A Python runtime without zstd support (< 3.14)
-        WHEN:
-            - --zip-compression zstd is requested
-        THEN:
-            - A CommandError naming the Python version requirement is raised
-
-        zstd availability is mocked rather than relying on the actual
-        runtime: on a Python 3.14+ CI leg, ZSTD is not None, so without the
-        mock this check is skipped and the command falls through into the
-        real export, which fails on missing document files instead of
-        raising the expected CommandError.
-        """
-        with (
-            mock.patch(
-                "documents.management.commands.document_exporter.ZSTD",
-                None,
-            ),
-            mock.patch(
-                "documents.management.commands.document_exporter.compression_available",
-                return_value=False,
-            ),
-            self.assertRaises(CommandError) as e,
-        ):
-            call_command(
-                "document_exporter",
-                self.target,
-                "--zip",
-                "--zip-compression",
-                "zstd",
-                skip_checks=True,
-            )
-        self.assertIn("3.14", str(e.exception))
-
-    def test_non_zstd_unavailable_raises_generic_error(self) -> None:
-        """
-        GIVEN:
-            - A Python runtime missing the module backing a non-zstd method
-              (e.g. bz2/lzma not compiled in on a minimal build)
+            - A Python build missing a compression module
         WHEN:
             - That method is requested via --zip-compression
         THEN:
-            - A CommandError is raised naming the method, not the
-              zstd-specific "requires 3.14" message
+            - A CommandError names the unavailable method
         """
         with (
             mock.patch(
@@ -1245,7 +1207,6 @@ class TestExportImport(
                 skip_checks=True,
             )
         self.assertIn("bzip2", str(e.exception))
-        self.assertNotIn("3.14", str(e.exception))
 
     def test_zip_compression_flag_resolves_to_sink_constant(self) -> None:
         """

@@ -370,11 +370,9 @@ for `stored` and `lzma`). Both options require `--zip`.
 
 !!! warning
 
-    `zstd` compression requires Python 3.14 or newer on **both** the machine
-    creating the export and any machine importing it. An archive compressed with
-    `zstd` (or `lzma`/`bzip2` where those modules are unavailable) cannot be
-    imported on a runtime that lacks the codec; the importer will refuse it with
-    a clear error. The default `deflated` is universally readable.
+    Importing a `zstd`, `lzma`, or `bzip2` archive requires the corresponding
+    codec. The Docker image includes all three. Use the default `deflated`
+    for compatibility with other ZIP tools.
 
 If `--data-only` is provided, only the database will be exported. This option is intended
 to facilitate database upgrades without needing to clean documents and thumbnails from the media directory.
