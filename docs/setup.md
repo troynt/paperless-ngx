@@ -6,9 +6,9 @@ title: Setup
 
 !!! tip "Installing troynt's fork"
 
-    Use [Docker Compose](#docker) with `ghcr.io/troynt/paperless-ngx:latest` or
-    [build the image yourself](#docker_build). The installation script and release
-    archives below install upstream Paperless-ngx, not this fork.
+    The [installation script](#docker_script) and [Docker Compose templates](#docker)
+    use `ghcr.io/troynt/paperless-ngx:latest`. You can also [build the image yourself](#docker_build).
+    The bare-metal release archives below are from upstream.
     [Make a backup](administration.md#backup) before switching an existing installation.
 
 ## Overview
@@ -18,7 +18,7 @@ Choose the installation route that best fits your setup:
 | Route                                                                                                             | Best for                                                                            | Effort |
 | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------ |
 | [Docker Compose templates](#docker)                                                                               | Installing this fork with the image specified below                                 | Medium |
-| [Installation script](#docker_script)                                                                             | Guided setup for upstream Paperless-ngx only                                        | Low    |
+| [Installation script](#docker_script)                                                                             | Guided setup for this fork                                                          | Low    |
 | [Bare metal](#bare_metal)                                                                                         | Advanced setups, packaging, and development-adjacent workflows                      | High   |
 | [Hosted providers (wiki)](https://github.com/paperless-ngx/paperless-ngx/wiki/Related-Projects#hosting-providers) | Managed hosting options maintained by the community &mdash; check details carefully | Varies |
 
@@ -36,7 +36,7 @@ for advanced users and contributors.
 
 ## Installation Script {#docker_script}
 
-The [upstream installation script](https://github.com/paperless-ngx/paperless-ngx/blob/main/install-paperless-ngx.sh) installs the official image, not this fork.
+The [fork's installation script](https://github.com/troynt/paperless-ngx/blob/main/install-paperless-ngx.sh) downloads this fork's Compose templates.
 It asks a few configuration questions, then creates the required files,
 pulls the image, starts the containers, and creates your [superuser](usage.md#superusers)
 account. In short, it automates the [Docker Compose setup](#docker) described below.
@@ -49,7 +49,7 @@ account. In short, it automates the [Docker Compose setup](#docker) described be
 #### Run the installation script
 
 ```shell-session
-bash -c "$(curl --location --silent --show-error https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/install-paperless-ngx.sh)"
+bash -c "$(curl --location --silent --show-error https://raw.githubusercontent.com/troynt/paperless-ngx/main/install-paperless-ngx.sh)"
 ```
 
 #### After installation
@@ -80,8 +80,8 @@ credentials you provided during the installation script.
         For new installations, it is recommended to use PostgreSQL as the
         database backend.
 
-2.  In `docker-compose.yml`, replace the upstream `image` line under `services.webserver`
-    with the [fork's image](development.md#docker_build):
+2.  The templates already use the [fork's image](development.md#docker_build).
+    If you're reusing an upstream `docker-compose.yml`, update the `image` line under `services.webserver`:
 
     ```yaml
     image: ghcr.io/troynt/paperless-ngx:latest
@@ -462,7 +462,7 @@ image: jonaswinkler/paperless-ng:latest
 to
 
 ```
-image: ghcr.io/paperless-ngx/paperless-ngx:latest
+image: ghcr.io/troynt/paperless-ngx:latest
 ```
 
 and then run `docker compose up -d`, which will pull the new image and
@@ -510,9 +510,7 @@ Migration to Paperless-ngx is then performed in a few simple steps:
     have your data; and if you don't like paperless-ngx, you can
     switch back to Paperless.
 
-3.  Download the latest release of Paperless-ngx. You can either use
-    the Docker Compose files from
-    [here](https://github.com/paperless-ngx/paperless-ngx/tree/main/docker/compose)
+3.  Download the [fork's Docker Compose files](https://github.com/troynt/paperless-ngx/tree/main/docker/compose)
     or clone the repository to build the image yourself (see
     [development docs](development.md#docker_build)). You can either replace your current paperless
     folder or put Paperless-ngx in
@@ -585,7 +583,7 @@ commands as well.
 
     1. Otherwise, add a new broker service in `docker-compose.yml`,
        following [the example compose
-       files](https://github.com/paperless-ngx/paperless-ngx/tree/main/docker/compose)
+       files](https://github.com/troynt/paperless-ngx/tree/main/docker/compose)
 
     1. Set the environment variable [`PAPERLESS_REDIS`](configuration.md#PAPERLESS_REDIS) so it points to
        the new broker container.
@@ -607,8 +605,7 @@ commands as well.
        value as `TZ`.
 
 8.  Modify `image:` to point to
-    `ghcr.io/paperless-ngx/paperless-ngx:latest` or a specific version
-    if preferred.
+    `ghcr.io/troynt/paperless-ngx:latest` or a [specific build](development.md#docker_build).
 9.  Start the containers as before, using `docker compose`.
 
 ## Running Paperless-ngx on less powerful devices {#less-powerful-devices data-toc-label="Less Powerful Devices"}

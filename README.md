@@ -30,9 +30,9 @@ These changes are relative to the [upstream v3.6.3 code this fork builds on](htt
 
 ## Run this fork
 
-The upstream installer and the [Compose templates](docker/compose) use the **official image** by default.
-Follow the [Docker Compose guide](docs/setup.md#docker-compose-install-docker), replacing the `image`
-line under `services.webserver` **before starting the containers**:
+Use the [Docker Compose guide](docs/setup.md#docker-compose-install-docker) or
+[this fork's installer](install-paperless-ngx.sh). Both use the [fork's Compose templates](docker/compose).
+If you're switching from upstream, change `services.webserver.image` in your existing Compose file to:
 
 ```yaml
 image: ghcr.io/troynt/paperless-ngx:latest

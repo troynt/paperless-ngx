@@ -72,10 +72,9 @@ copies you created in the steps above.
 
 ### Docker Route {#docker-updating}
 
-If a new release of paperless-ngx is available, upgrading depends on how
-you installed paperless-ngx in the first place. The releases are
-available at the [release
-page](https://github.com/paperless-ngx/paperless-ngx/releases).
+The [fork's Compose templates](https://github.com/troynt/paperless-ngx/tree/main/docker/compose)
+use `ghcr.io/troynt/paperless-ngx:latest`. This tag tracks the latest successful
+[manual build of `main`](development.md#docker_build), not upstream releases.
 
 First of all, make sure no active processes (like consumption) are running, then [make a backup](#backup).
 
@@ -86,15 +85,12 @@ $ cd /path/to/paperless
 $ docker compose down
 ```
 
-1.  If you pull the image from the docker hub, all you need to do is:
+1.  If you use the published image, run:
 
     ```shell-session
     docker compose pull
     docker compose up
     ```
-
-    The Docker Compose files refer to the `latest` version, which is
-    always the latest stable release.
 
 1.  If you built the image yourself, do the following:
 
@@ -111,43 +107,8 @@ the background.
 
 !!! note
 
-    In version 0.9.14, the update process was changed. In 0.9.13 and
-    earlier, the Docker Compose files specified exact versions and pull
-    won't automatically update to newer versions. In order to enable
-    updates as described above, either get the new `docker-compose.yml`
-    file from
-    [here](https://github.com/paperless-ngx/paperless-ngx/tree/main/docker/compose)
-    or edit the `docker-compose.yml` file, find the line that says
-
-    ```
-    image: ghcr.io/paperless-ngx/paperless-ngx:0.9.x
-    ```
-
-    and replace the version with `latest`:
-
-    ```
-    image: ghcr.io/paperless-ngx/paperless-ngx:latest
-    ```
-
-!!! note
-
-    In version 1.7.1 and onwards, the Docker image can now be pinned to a
-    release series. This is often combined with automatic updaters such as
-    Watchtower to allow safer unattended upgrading to new bugfix releases
-    only. It is still recommended to always review release notes before
-    upgrading. To pin your install to a release series, edit the
-    `docker-compose.yml` find the line that says
-
-    ```
-    image: ghcr.io/paperless-ngx/paperless-ngx:latest
-    ```
-
-    and replace the version with the series you want to track, for
-    example:
-
-    ```
-    image: ghcr.io/paperless-ngx/paperless-ngx:1.7
-    ```
+    To pin the webserver image, replace `latest` with the full 40-character
+    commit SHA of a published build. Change the tag before pulling a newer build.
 
 ### Bare Metal Route {#bare-metal-updating}
 
