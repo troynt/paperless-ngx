@@ -565,7 +565,9 @@ class MergeableModelSerializer(MatchingModelSerializer, OwnedObjectSerializer):
         read_only=True,
     )
     synonym_changes = SynonymChangeSerializer(
-        many=True, required=False, write_only=True,
+        many=True,
+        required=False,
+        write_only=True,
     )
 
     def validate_synonym_changes(self, changes):
@@ -2578,6 +2580,7 @@ class PostDocumentSerializer(serializers.Serializer[dict[str, Any]]):
     )
 
     correspondent = CorrespondentField(
+        queryset=Correspondent.all_objects.all(),
         label="Correspondent",
         allow_null=True,
         write_only=True,
@@ -2585,6 +2588,7 @@ class PostDocumentSerializer(serializers.Serializer[dict[str, Any]]):
     )
 
     document_type = DocumentTypeField(
+        queryset=DocumentType.all_objects.all(),
         label="Document type",
         allow_null=True,
         write_only=True,
@@ -2600,6 +2604,7 @@ class PostDocumentSerializer(serializers.Serializer[dict[str, Any]]):
     )
 
     tags = TagsField(
+        queryset=Tag.all_objects.all(),
         many=True,
         label="Tags",
         write_only=True,

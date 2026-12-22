@@ -79,6 +79,19 @@ class TestApiSchema(APITestCase):
             self.assertIn(action_method, advertised_methods)
 
 
+class TestDocumentUploadSchema:
+    def test_metadata_fields_are_integer_ids(self, api_schema) -> None:
+        op = api_schema["paths"]["/api/documents/post_document/"]["post"]
+        schema = op["requestBody"]["content"]["multipart/form-data"]["schema"]
+        component = schema["$ref"].split("/")[-1]
+        props = api_schema["components"]["schemas"][component]["properties"]
+
+        assert props["correspondent"]["type"] == "integer"
+        assert props["document_type"]["type"] == "integer"
+        assert props["tags"]["type"] == "array"
+        assert props["tags"]["items"]["type"] == "integer"
+
+
 class TestTasksSummarySchema:
     """tasks_summary_retrieve: response must be an array of TaskSummarySerializer."""
 
