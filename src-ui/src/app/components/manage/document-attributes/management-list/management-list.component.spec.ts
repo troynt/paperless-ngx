@@ -43,6 +43,7 @@ import { EditDialogComponent } from '../../../common/edit-dialog/edit-dialog.com
 import { PageHeaderComponent } from '../../../common/page-header/page-header.component'
 import { PermissionsDialogComponent } from '../../../common/permissions-dialog/permissions-dialog.component'
 import { ManagementListComponent } from './management-list.component'
+import { MergeMetadataDialogComponent } from './merge-metadata-dialog.component'
 import { TagListComponent } from './tag-list/tag-list.component'
 
 const tags: Tag[] = [
@@ -357,6 +358,36 @@ describe('ManagementListComponent', () => {
     expect((component as any).areAllPageItemsSelected()).toBe(false)
 
     component.data.set(tags)
+  })
+
+  it('merges only the reviewed duplicates and retries without synonyms', () => {
+    jest
+      .spyOn(tagService, 'listAll')
+      .mockReturnValue(of({ count: 3, results: tags }))
+    const merge = jest
+      .spyOn(tagService, 'merge')
+      .mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 403 }))
+      )
+      .mockReturnValueOnce(of(undefined))
+    let modal: NgbModalRef
+    modalService.activeInstances.subscribe((m) => (modal = m[m.length - 1]))
+    component.selectAll()
+    expect(component.canMerge).toBe(false)
+    component.clearSelection()
+    component.toggleSelected(tags[0])
+    component.toggleSelected(tags[1])
+    component.openMergeDialog()
+    const dialog: MergeMetadataDialogComponent = modal.componentInstance
+    dialog.target = tags[1]
+    dialog.confirmClicked.emit()
+    expect(merge).toHaveBeenCalledWith(2, [1], true)
+    expect(dialog.saving()).toBe(false)
+    dialog.keepSynonyms = false
+    dialog.target = tags[2]
+    dialog.confirmClicked.emit()
+    expect(merge).toHaveBeenLastCalledWith(3, [1, 2], false)
+    expect(component.hasSelection).toBe(false)
   })
 
   it('should support bulk edit permissions', () => {

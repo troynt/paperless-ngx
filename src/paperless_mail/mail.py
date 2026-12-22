@@ -602,7 +602,7 @@ class MailAccountHandler(LoggingMixin):
 
     def _correspondent_from_name(self, name: str) -> Correspondent | None:
         try:
-            return Correspondent.objects.get_or_create(
+            return Correspondent.get_or_create_by_name(
                 name=name,
                 defaults={
                     "match": name,

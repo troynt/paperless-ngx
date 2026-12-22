@@ -45,6 +45,7 @@ import {
 } from 'src/app/services/rest/abstract-name-filter-service'
 import { SettingsService } from 'src/app/services/settings.service'
 import { ToastService } from 'src/app/services/toast.service'
+import { MergeMetadataDialogComponent } from './merge-metadata-dialog.component'
 
 export interface ManagementListColumn {
   key: string
@@ -410,6 +411,82 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     }
     const ids = this.getSelectableIDs(this.data())
     return ids.length > 0 && ids.every((id) => this.selectedObjects.has(id))
+  }
+
+  get canMerge(): boolean {
+    return (
+      !this.allSelectionActive &&
+      this.selectedObjects.size > 0 &&
+      this.userCanBulkEdit(PermissionAction.Change) &&
+      this.userCanBulkEdit(PermissionAction.Delete)
+    )
+  }
+
+  openMergeDialog() {
+    if (!this.canMerge) return
+    const selected = new Set(this.selectedObjects)
+    this.service
+      .listAll()
+      .pipe(takeUntil(this.unsubscribeNotifier))
+      .subscribe({
+        next: ({ results }) => {
+          const items = results.filter((item) => selected.has(item.id))
+          if (
+            items.length !== selected.size ||
+            items.some(
+              (item) =>
+                !this.userCanDelete(item) || item.owner !== items[0].owner
+            )
+          ) {
+            this.toastService.showError(
+              $localize`Select items you own with the same owner.`
+            )
+            return
+          }
+          const modal = this.modalService.open(MergeMetadataDialogComponent, {
+            backdrop: 'static',
+            keyboard: false,
+          })
+          const dialog: MergeMetadataDialogComponent = modal.componentInstance
+          dialog.selected = items
+          dialog.choices = [
+            ...(items.length > 1 ? items : []),
+            ...results.filter(
+              (item) => !selected.has(item.id) && item.owner === items[0].owner
+            ),
+          ]
+          dialog.confirmClicked.subscribe(() => {
+            dialog.saving.set(true)
+            this.service
+              .merge(
+                dialog.target.id,
+                dialog.sources.map((item) => item.id),
+                dialog.keepSynonyms
+              )
+              .subscribe({
+                next: () => {
+                  modal.close()
+                  this.reloadData()
+                  this.toastService.showSuccess(
+                    $localize`Merged into "${dialog.target.name}".`
+                  )
+                },
+                error: (error: HttpErrorResponse) => {
+                  dialog.saving.set(false)
+                  this.toastService.showError(
+                    $localize`Could not merge the selected items.`,
+                    error
+                  )
+                },
+              })
+          })
+        },
+        error: (error) =>
+          this.toastService.showError(
+            $localize`Could not load merge choices.`,
+            error
+          ),
+      })
   }
 
   setPermissions() {

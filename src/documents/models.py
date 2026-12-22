@@ -98,13 +98,61 @@ class MatchingModel(ModelWithOwner):
         return self.name
 
 
-class Correspondent(MatchingModel):
+class CanonicalManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(canonical__isnull=True)
+
+
+class MergeableModel(MatchingModel):
+    # Keep the original ID and reserve its name, but never offer a synonym as
+    # a distinct choice or run its matching rules.
+    canonical = models.ForeignKey(
+        "self",
+        null=True,
+        editable=False,
+        on_delete=models.CASCADE,
+        related_name="synonyms",
+    )
+    objects = CanonicalManager()
+    all_objects = models.Manager()  # noqa: DJ012 - objects must be the default manager
+
+    class Meta(MatchingModel.Meta):
+        abstract = True
+
+    @classmethod
+    def resolve(cls, pk):
+        item = cls.all_objects.select_related("canonical").get(pk=pk)
+        return item.canonical or item
+
+    @classmethod
+    def get_or_create_by_name(cls, *, defaults=None, **lookup):
+        try:
+            item, created = cls.all_objects.get_or_create(defaults=defaults, **lookup)
+        except cls.MultipleObjectsReturned:
+            # Case-insensitive imports can find both spellings after a merge.
+            candidates = cls.all_objects.filter(**lookup).only("canonical_id")
+            ids = {item.canonical_id or item.pk for item in candidates}
+            if len(ids) != 1:
+                raise
+            return cls.objects.get(pk=ids.pop()), False
+        return item.canonical or item, created
+
+    @classmethod
+    def with_synonyms(cls):
+        return models.Prefetch(
+            "synonyms",
+            queryset=cls.all_objects.only("canonical_id", "name"),
+            to_attr="synonym_items",
+        )
+
+
+class Correspondent(MergeableModel):
     class Meta(MatchingModel.Meta):
         verbose_name = _("correspondent")
         verbose_name_plural = _("correspondents")
 
 
-class Tag(MatchingModel):
+class Tag(MergeableModel):
     # Keep the existing column and reverse relation during the transition.
     tn_parent = models.ForeignKey(
         "self",
@@ -194,7 +242,7 @@ class Tag(MatchingModel):
         return super().clean()
 
 
-class DocumentType(MatchingModel):
+class DocumentType(MergeableModel):
     class Meta(MatchingModel.Meta):
         verbose_name = _("document type")
         verbose_name_plural = _("document types")
@@ -625,7 +673,9 @@ class Document(SoftDeleteModel, ModelWithOwner):  # type: ignore[django-manager-
         return self.created
 
     def add_nested_tags(self, tags) -> None:
-        tag_ids = Tag.get_hierarchy().with_ancestors(tag.pk for tag in tags)
+        tag_ids = Tag.get_hierarchy().with_ancestors(
+            tag.canonical_id or tag.pk for tag in tags
+        )
 
         tags_to_add = self.tags.model.objects.filter(id__in=tag_ids)
         self.tags.add(*tags_to_add)

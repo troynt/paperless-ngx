@@ -5,10 +5,12 @@ from typing import TypeVar
 
 from django.contrib.auth.models import User
 from django.db.models import Model
+from django.db.models import Q
 from django.db.models import QuerySet
 
 from documents.models import Correspondent
 from documents.models import DocumentType
+from documents.models import MergeableModel
 from documents.models import StoragePath
 from documents.models import Tag
 from documents.permissions import permitted_object_ids
@@ -34,8 +36,11 @@ def _resolve_visible_ids(
     """
     if not ids:
         return []
+    matches = Q(pk__in=ids)
+    if issubclass(model, MergeableModel):
+        matches |= Q(synonyms__pk__in=ids)
     queryset = restrict_queryset_to_owner_visible(
-        model.objects.filter(pk__in=ids),
+        model.objects.filter(matches).distinct(),
         user,
         perm,
     )
@@ -72,6 +77,8 @@ def _match_by_name(
     queryset = model.objects.filter(
         pk__in=permitted_object_ids(user, model, perm),
     )
+    if issubclass(model, MergeableModel):
+        queryset = queryset.prefetch_related(model.with_synonyms())
     return _match_names_to_queryset(names, queryset)
 
 
@@ -119,14 +126,26 @@ def _match_names_to_queryset(
     results: list[ModelT] = []
     objects = list(queryset)
     object_names = [_normalize(getattr(obj, attr)) for obj in objects]
+    selected_names = set()
+    synonyms = {
+        _normalize(alias.name): obj
+        for obj in objects
+        for alias in getattr(obj, "synonym_items", ())
+    }
 
     for name in names:
         if not name:
             continue
         target = _normalize(name)
 
+        if target in selected_names:
+            continue
         if target in object_names:
             index = object_names.index(target)
+        elif target in synonyms:
+            if synonyms[target] not in objects:
+                continue
+            index = objects.index(synonyms[target])
         else:
             matches = difflib.get_close_matches(
                 target,
@@ -138,7 +157,7 @@ def _match_names_to_queryset(
                 continue
             index = object_names.index(matches[0])
 
-        object_names.pop(index)  # keep both lists aligned after removal
+        selected_names.add(object_names.pop(index))
         results.append(objects.pop(index))
     return results
 
@@ -149,4 +168,9 @@ def extract_unmatched_names(
     attr="name",
 ) -> list[str]:
     matched_names = {_normalize(getattr(obj, attr)) for obj in matched_objects}
+    matched_names.update(
+        _normalize(alias.name)
+        for obj in matched_objects
+        for alias in getattr(obj, "synonym_items", ())
+    )
     return [name for name in names if _normalize(name) not in matched_names]

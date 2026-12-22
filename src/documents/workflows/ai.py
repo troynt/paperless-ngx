@@ -9,6 +9,7 @@ from documents.models import Correspondent
 from documents.models import Document
 from documents.models import DocumentType
 from documents.models import MatchingModel
+from documents.models import MergeableModel
 from documents.models import StoragePath
 from documents.models import Tag
 from documents.models import WorkflowAction
@@ -68,7 +69,7 @@ def resolve_object(
     if matched:
         return matched[0]
 
-    if not create_missing or model is StoragePath:
+    if not create_missing or not issubclass(model, MergeableModel):
         return None
 
     unmatched = extract_unmatched_names(names, matched)
@@ -76,7 +77,7 @@ def resolve_object(
         return None
 
     # (name, owner) is what MatchingModel is unique on
-    obj, created = model.objects.get_or_create(
+    obj, created = model.get_or_create_by_name(
         name=unmatched[0][:128],
         owner=owner,
     )
@@ -100,7 +101,7 @@ def resolve_tags(
         return tags
 
     for name in extract_unmatched_names(names, matched):
-        tag, created = Tag.objects.get_or_create(
+        tag, created = Tag.get_or_create_by_name(
             name=name[:128],
             owner=owner,
         )

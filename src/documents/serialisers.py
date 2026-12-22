@@ -7,8 +7,10 @@ from datetime import datetime
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Generic
 from typing import NotRequired
 from typing import TypedDict
+from typing import TypeVar
 
 import magic
 from django.conf import settings
@@ -21,6 +23,7 @@ from django.core.validators import MaxLengthValidator
 from django.core.validators import MaxValueValidator
 from django.core.validators import MinValueValidator
 from django.core.validators import integer_validator
+from django.db import IntegrityError
 from django.db import transaction
 from django.db.models import Count
 from django.db.models import Prefetch
@@ -61,6 +64,7 @@ from documents.models import Document
 from documents.models import DocumentBarcode
 from documents.models import DocumentType
 from documents.models import MatchingModel
+from documents.models import MergeableModel
 from documents.models import Note
 from documents.models import OcrTemplate
 from documents.models import OcrTemplateZone
@@ -526,7 +530,165 @@ class OwnedObjectListSerializer(serializers.ListSerializer[Any]):
         return super().to_representation(documents)
 
 
-class CorrespondentSerializer(MatchingModelSerializer, OwnedObjectSerializer):
+class MergeMetadataSerializer(serializers.Serializer):
+    source_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+    )
+    keep_synonyms = serializers.BooleanField(default=True)
+
+
+class SynonymChangeSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=("add", "rename", "remove", "move", "promote"),
+    )
+    name = serializers.CharField(max_length=128)
+    new_name = serializers.CharField(max_length=128, required=False)
+    target_id = serializers.IntegerField(min_value=1, required=False)
+
+    def validate(self, attrs):
+        required = {"action", "name"}
+        if attrs.get("action") == "rename":
+            required.add("new_name")
+        if attrs.get("action") == "move":
+            required.add("target_id")
+        if set(attrs) != required:
+            raise serializers.ValidationError(_("Invalid synonym change."))
+        return attrs
+
+
+class MergeableModelSerializer(MatchingModelSerializer, OwnedObjectSerializer):
+    synonyms = serializers.SlugRelatedField(
+        source="synonym_items",
+        slug_field="name",
+        many=True,
+        read_only=True,
+    )
+    synonym_changes = SynonymChangeSerializer(
+        many=True, required=False, write_only=True,
+    )
+
+    def validate_synonym_changes(self, changes):
+        if self.instance is None:
+            raise serializers.ValidationError(
+                _("Save the item before editing synonyms."),
+            )
+        if not changes:
+            return changes
+        actions = {change["action"] for change in changes}
+        required = {"view", "change"}
+        if actions & {"add", "promote"}:
+            required.add("add")
+        if "remove" in actions:
+            required.add("delete")
+        model_name = self.instance._meta.model_name
+        if (
+            not self.user
+            or not self.user.has_perms(
+                [f"documents.{action}_{model_name}" for action in required],
+            )
+            or (
+                self.instance.owner_id not in (None, self.user.pk)
+                and not self.user.is_superuser
+            )
+        ):
+            raise PermissionDenied
+        names = [change["name"] for change in changes]
+        if len(set(names)) != len(names):
+            raise serializers.ValidationError(_("Specify each synonym only once."))
+        return changes
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        changes = validated_data.pop("synonym_changes", [])
+        if not changes:
+            return super().update(instance, validated_data)
+
+        model = type(instance)
+        targets = {c["target_id"] for c in changes if c["action"] == "move"}
+        items = (
+            model.objects.select_for_update()
+            .filter(
+                pk__in=targets | {instance.pk},
+                owner_id=instance.owner_id,
+            )
+            .order_by("pk")
+        )
+        locked = {item.pk: item for item in items}
+        if instance.pk in targets or len(locked) != len(targets) + 1:
+            raise serializers.ValidationError(
+                {"synonym_changes": _("Choose another item with the same owner.")},
+            )
+        if validated_data.get("owner", instance.owner) != instance.owner:
+            raise serializers.ValidationError(
+                {"synonym_changes": _("Change the owner separately from synonyms.")},
+            )
+        item = super().update(locked[instance.pk], validated_data)
+        aliases = model.all_objects.select_for_update().filter(canonical=item)
+        by_name = {alias.name: alias for alias in aliases}
+        try:
+            for change in changes:
+                action = change["action"]
+                name = change["name"]
+                if action == "add":
+                    model.all_objects.create(
+                        name=name,
+                        canonical=item,
+                        owner_id=item.owner_id,
+                        matching_algorithm=MatchingModel.MATCH_NONE,
+                    )
+                    continue
+                alias = by_name.get(name)
+                if alias is None:
+                    raise serializers.ValidationError(
+                        {
+                            "synonym_changes": _(
+                                "A synonym changed. Reload and try again.",
+                            ),
+                        },
+                    )
+                if action == "remove":
+                    alias.delete()
+                elif action == "rename":
+                    alias.name = change["new_name"]
+                    alias.save(update_fields=["name"])
+                elif action == "move":
+                    alias.canonical = locked[change["target_id"]]
+                    alias.save(update_fields=["canonical"])
+                elif action == "promote":
+                    alias.canonical = None
+                    alias.match = ""
+                    alias.matching_algorithm = MatchingModel.MATCH_NONE
+                    alias.save(
+                        update_fields=["canonical", "match", "matching_algorithm"],
+                    )
+        except IntegrityError as exc:
+            raise serializers.ValidationError(
+                {"synonym_changes": _("This name is already in use.")},
+            ) from exc
+        item.synonym_items = list(model.all_objects.filter(canonical=item))
+        return item
+
+    def validate_unique_together(self, validated_data, instance=None) -> None:
+        super().validate_unique_together(validated_data, instance)
+        owner = validated_data.get("owner", instance.owner if instance else None)
+        name = validated_data.get("name", instance.name if instance else None)
+        aliases = self.Meta.model.all_objects.filter(canonical__isnull=False)
+        if aliases.filter(name=name, owner=owner).exists():
+            raise serializers.ValidationError(
+                {"name": _("This name is already a synonym.")},
+            )
+        if (
+            instance
+            and owner != instance.owner
+            and aliases.filter(canonical=instance).exists()
+        ):
+            raise serializers.ValidationError(
+                {"owner": _("Cannot change the owner of an item with synonyms.")},
+            )
+
+
+class CorrespondentSerializer(MergeableModelSerializer):
     last_correspondence = serializers.DateField(read_only=True, required=False)
 
     class Meta:
@@ -535,6 +697,8 @@ class CorrespondentSerializer(MatchingModelSerializer, OwnedObjectSerializer):
             "id",
             "slug",
             "name",
+            "synonyms",
+            "synonym_changes",
             "match",
             "matching_algorithm",
             "is_insensitive",
@@ -547,13 +711,15 @@ class CorrespondentSerializer(MatchingModelSerializer, OwnedObjectSerializer):
         )
 
 
-class DocumentTypeSerializer(MatchingModelSerializer, OwnedObjectSerializer):
+class DocumentTypeSerializer(MergeableModelSerializer):
     class Meta:
         model = DocumentType
         fields = (
             "id",
             "slug",
             "name",
+            "synonyms",
+            "synonym_changes",
             "match",
             "matching_algorithm",
             "is_insensitive",
@@ -565,7 +731,7 @@ class DocumentTypeSerializer(MatchingModelSerializer, OwnedObjectSerializer):
         )
 
 
-class TagSerializer(MatchingModelSerializer, OwnedObjectSerializer):
+class TagSerializer(MergeableModelSerializer):
     def get_text_color(self, obj) -> str:
         try:
             h = obj.color.lstrip("#")
@@ -614,6 +780,7 @@ class TagSerializer(MatchingModelSerializer, OwnedObjectSerializer):
         children = (
             obj.get_children_queryset()
             .select_related("owner")
+            .prefetch_related(Tag.with_synonyms())
             .annotate(document_count=Count("documents", filter=filter_q))
         )
         user = getattr(request, "user", None) if request else self.user
@@ -650,6 +817,8 @@ class TagSerializer(MatchingModelSerializer, OwnedObjectSerializer):
             "id",
             "slug",
             "name",
+            "synonyms",
+            "synonym_changes",
             "color",
             "text_color",
             "match",
@@ -706,19 +875,28 @@ class TagSerializer(MatchingModelSerializer, OwnedObjectSerializer):
         return super().validate(attrs)
 
 
-class CorrespondentField(serializers.PrimaryKeyRelatedField[Correspondent]):
+MetadataT = TypeVar("MetadataT", bound=MergeableModel)
+
+
+class MetadataField(serializers.PrimaryKeyRelatedField[MetadataT], Generic[MetadataT]):
+    def to_internal_value(self, data):
+        item = super().to_internal_value(data)
+        return item.canonical or item
+
+
+class CorrespondentField(MetadataField[Correspondent]):
     def get_queryset(self):
-        return Correspondent.objects.all()
+        return Correspondent.all_objects.select_related("canonical")
 
 
-class TagsField(serializers.PrimaryKeyRelatedField[Tag]):
+class TagsField(MetadataField[Tag]):
     def get_queryset(self):
-        return Tag.objects.all()
+        return Tag.all_objects.select_related("canonical")
 
 
-class DocumentTypeField(serializers.PrimaryKeyRelatedField[DocumentType]):
+class DocumentTypeField(MetadataField[DocumentType]):
     def get_queryset(self):
-        return DocumentType.objects.all()
+        return DocumentType.all_objects.select_related("canonical")
 
 
 class StoragePathField(serializers.PrimaryKeyRelatedField[StoragePath]):
@@ -1960,11 +2138,14 @@ class BulkEditSerializer(
             raise serializers.ValidationError(f"{name} must be a list")
         if not all(isinstance(i, int) for i in tags):
             raise serializers.ValidationError(f"{name} must be a list of integers")
-        count = Tag.objects.filter(id__in=tags).count()
-        if not count == len(tags):
+        resolved = dict(
+            Tag.all_objects.filter(id__in=tags).values_list("pk", "canonical_id"),
+        )
+        if len(resolved) != len(tags):
             raise serializers.ValidationError(
                 f"Some tags in {name} don't exist or were specified twice.",
             )
+        tags[:] = list(dict.fromkeys(resolved[pk] or pk for pk in tags))
 
     def _validate_custom_field_id_list_or_dict(
         self,
@@ -2056,7 +2237,7 @@ class BulkEditSerializer(
         if "tag" in parameters:
             tag_id = parameters["tag"]
             try:
-                Tag.objects.get(id=tag_id)
+                parameters["tag"] = Tag.resolve(tag_id).pk
             except Tag.DoesNotExist:
                 raise serializers.ValidationError("Tag does not exist")
         else:
@@ -2069,7 +2250,7 @@ class BulkEditSerializer(
                 # None is ok
                 return
             try:
-                DocumentType.objects.get(id=document_type_id)
+                parameters["document_type"] = DocumentType.resolve(document_type_id).pk
             except DocumentType.DoesNotExist:
                 raise serializers.ValidationError("Document type does not exist")
         else:
@@ -2081,7 +2262,7 @@ class BulkEditSerializer(
             if correspondent_id is None:
                 return
             try:
-                Correspondent.objects.get(id=correspondent_id)
+                parameters["correspondent"] = Correspondent.resolve(correspondent_id).pk
             except Correspondent.DoesNotExist:
                 raise serializers.ValidationError("Correspondent does not exist")
         else:
@@ -2396,16 +2577,14 @@ class PostDocumentSerializer(serializers.Serializer[dict[str, Any]]):
         required=False,
     )
 
-    correspondent = serializers.PrimaryKeyRelatedField(
-        queryset=Correspondent.objects.all(),
+    correspondent = CorrespondentField(
         label="Correspondent",
         allow_null=True,
         write_only=True,
         required=False,
     )
 
-    document_type = serializers.PrimaryKeyRelatedField(
-        queryset=DocumentType.objects.all(),
+    document_type = DocumentTypeField(
         label="Document type",
         allow_null=True,
         write_only=True,
@@ -2420,9 +2599,8 @@ class PostDocumentSerializer(serializers.Serializer[dict[str, Any]]):
         required=False,
     )
 
-    tags = serializers.PrimaryKeyRelatedField(
+    tags = TagsField(
         many=True,
-        queryset=Tag.objects.all(),
         label="Tags",
         write_only=True,
         required=False,

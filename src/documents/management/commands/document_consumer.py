@@ -356,7 +356,7 @@ def _tags_from_path(filepath: Path, consumption_dir: Path) -> list[int]:
     path_parts = filepath.relative_to(consumption_dir).parent.parts
 
     for part in path_parts:
-        tag, _ = Tag.objects.get_or_create(
+        tag, _ = Tag.get_or_create_by_name(
             name__iexact=part,
             defaults={"name": part},
         )

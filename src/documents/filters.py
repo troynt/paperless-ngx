@@ -95,7 +95,16 @@ CUSTOM_FIELD_QUERY_MAX_ATOMS = 20
 logger = logging.getLogger("paperless.api")
 
 
-class CorrespondentFilterSet(FilterSet):
+class MetadataFilterSet(FilterSet):
+    name__icontains = CharFilter(method="filter_name")
+
+    def filter_name(self, queryset, name, value):
+        return queryset.filter(
+            Q(name__icontains=value) | Q(synonyms__name__icontains=value),
+        ).distinct()
+
+
+class CorrespondentFilterSet(MetadataFilterSet):
     class Meta:
         model = Correspondent
         fields = {
@@ -104,7 +113,7 @@ class CorrespondentFilterSet(FilterSet):
         }
 
 
-class TagFilterSet(FilterSet):
+class TagFilterSet(MetadataFilterSet):
     class Meta:
         model = Tag
         fields = {
@@ -119,7 +128,7 @@ class TagFilterSet(FilterSet):
     )
 
 
-class DocumentTypeFilterSet(FilterSet):
+class DocumentTypeFilterSet(MetadataFilterSet):
     class Meta:
         model = DocumentType
         fields = {

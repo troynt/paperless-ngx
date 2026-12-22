@@ -39,6 +39,12 @@
       </div>
     </div>
 
+    @if (activeManagementList.permissionType !== PermissionType.StoragePath) {
+      <button type="button" class="btn btn-sm btn-outline-primary" (click)="activeManagementList.openMergeDialog()"
+        [disabled]="!activeManagementList.canMerge">
+        <pngx-bs-icon name="intersect" class="me-1"></pngx-bs-icon><ng-container i18n>Merge</ng-container>
+      </button>
+    }
     <button type="button" class="btn btn-sm btn-outline-primary" (click)="activeManagementList.setPermissions()"
       [disabled]="!activeManagementList.userCanBulkEdit(PermissionAction.Change) || !activeManagementList.hasSelection">
       <pngx-bs-icon name="person-fill-lock" class="me-1"></pngx-bs-icon><ng-container i18n>Permissions</ng-container>

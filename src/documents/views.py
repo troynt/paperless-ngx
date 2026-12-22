@@ -157,11 +157,13 @@ from documents.matching import match_correspondents
 from documents.matching import match_document_types
 from documents.matching import match_storage_paths
 from documents.matching import match_tags
+from documents.metadata_merge import merge_metadata
 from documents.models import Correspondent
 from documents.models import CustomField
 from documents.models import CustomFieldInstance
 from documents.models import Document
 from documents.models import DocumentType
+from documents.models import MergeableModel
 from documents.models import Note
 from documents.models import OcrTemplate
 from documents.models import OcrTemplateZone
@@ -219,6 +221,7 @@ from documents.serialisers import EditPdfDocumentsSerializer
 from documents.serialisers import EmailSerializer
 from documents.serialisers import MergeDocumentsAsVersionsSerializer
 from documents.serialisers import MergeDocumentsSerializer
+from documents.serialisers import MergeMetadataSerializer
 from documents.serialisers import NoteCreateSerializer
 from documents.serialisers import NotesSerializer
 from documents.serialisers import OcrErrorSerializer
@@ -559,14 +562,33 @@ class PermissionsAwareDocumentCountMixin(BulkPermissionMixin, PassUserMixin):
         )
 
 
+class MetadataMergeMixin:
+    @extend_schema(request=MergeMetadataSerializer, responses={204: None})
+    @action(detail=True, methods=["post"], permission_classes=(IsAuthenticated,))
+    def merge(self, request, pk=None):
+        serializer = MergeMetadataSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not pk.isdecimal():
+            raise NotFound
+        merge_metadata(request.user, self.model, int(pk), **serializer.validated_data)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 @extend_schema_view(**generate_object_with_permissions_schema(CorrespondentSerializer))
 class CorrespondentViewSet(
+    MetadataMergeMixin,
     PermissionsAwareDocumentCountMixin,
     ModelViewSet[Correspondent],
 ):
     model = Correspondent
 
-    queryset = Correspondent.objects.select_related("owner").order_by(Lower("name"))
+    queryset = (
+        Correspondent.objects.select_related("owner")
+        .prefetch_related(
+            Correspondent.with_synonyms(),
+        )
+        .order_by(Lower("name"))
+    )
 
     serializer_class = CorrespondentSerializer
     pagination_class = StandardPagination
@@ -615,14 +637,22 @@ def _with_tag_descendants(tags: QuerySet[Tag]) -> QuerySet[Tag]:
 
 
 @extend_schema_view(**generate_object_with_permissions_schema(TagSerializer))
-class TagViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[Tag]):
+class TagViewSet(
+    MetadataMergeMixin,
+    PermissionsAwareDocumentCountMixin,
+    ModelViewSet[Tag],
+):
     model = Tag
     serializer_class = TagSerializer
     document_count_through = Document.tags.through
     document_count_source_field = "tag_id"
 
-    queryset = Tag.objects.select_related("owner").order_by(
-        Lower("name"),
+    queryset = (
+        Tag.objects.select_related("owner")
+        .prefetch_related(Tag.with_synonyms())
+        .order_by(
+            Lower("name"),
+        )
     )
 
     pagination_class = StandardPagination
@@ -764,12 +794,19 @@ class TagViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[Tag]):
 
 @extend_schema_view(**generate_object_with_permissions_schema(DocumentTypeSerializer))
 class DocumentTypeViewSet(
+    MetadataMergeMixin,
     PermissionsAwareDocumentCountMixin,
     ModelViewSet[DocumentType],
 ):
     model = DocumentType
 
-    queryset = DocumentType.objects.select_related("owner").order_by(Lower("name"))
+    queryset = (
+        DocumentType.objects.select_related("owner")
+        .prefetch_related(
+            DocumentType.with_synonyms(),
+        )
+        .order_by(Lower("name"))
+    )
 
     serializer_class = DocumentTypeSerializer
     pagination_class = StandardPagination
@@ -5440,6 +5477,17 @@ class BulkEditObjectsView(PassUserMixin):
                 ):
                     # if merge is true, we dont want to overwrite the owner
                     qs_owner_update = qs.filter(owner__isnull=True) if merge else qs
+                    if (
+                        issubclass(object_class, MergeableModel)
+                        and qs_owner_update.exclude(
+                            owner=owner,
+                        )
+                        .filter(synonyms__isnull=False)
+                        .exists()
+                    ):
+                        return HttpResponseBadRequest(
+                            _("Cannot change the owner of an item with synonyms."),
+                        )
                     qs_owner_update.update(owner=owner)
 
                 if "permissions" in serializer.validated_data:

@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core'
-import { Observable } from 'rxjs'
+import { Observable, tap } from 'rxjs'
 import { ObjectWithId } from 'src/app/data/object-with-id'
 import { PermissionsObject } from 'src/app/data/object-with-permissions'
 import { AbstractPaperlessService } from './abstract-paperless-service'
@@ -31,6 +31,15 @@ export abstract class AbstractNameFilterService<
       params['full_perms'] = true
     }
     return this.list(page, pageSize, sortField, sortReverse, params)
+  }
+
+  merge(target: number, sources: number[], keepSynonyms: boolean) {
+    return this.http
+      .post<void>(this.getResourceUrl(target, 'merge'), {
+        source_ids: sources,
+        keep_synonyms: keepSynonyms,
+      })
+      .pipe(tap(() => this.clearCache()))
   }
 
   bulk_edit_objects(

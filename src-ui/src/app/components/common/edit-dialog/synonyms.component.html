@@ -1,0 +1,47 @@
+<fieldset class="mb-3">
+  <legend class="fs-6 mb-1" i18n>Synonyms</legend>
+  <p class="small text-muted mb-2" i18n>Alternate names for future assignments. Changes won't move existing documents.</p>
+  @for (row of rows; track row; let i = $index) {
+    <div class="mb-2">
+      <div class="d-flex gap-2">
+        <input type="text" class="form-control form-control-sm" aria-label="Synonym" i18n-aria-label
+          maxlength="128" [readOnly]="row.action !== 'edit'" [class.text-decoration-line-through]="row.action === 'remove'"
+          [ngModelOptions]="standalone" [ngModel]="row.name" (ngModelChange)="row.name = $event; update()">
+        @if (row.original) {
+          <select class="form-select form-select-sm w-auto" aria-label="Synonym action" i18n-aria-label
+            [ngModelOptions]="standalone" [ngModel]="row.action" (ngModelChange)="setAction(row, $event)">
+            <option value="edit" i18n>Keep / rename</option>
+            <option value="move" i18n>Reassign</option>
+            @if (canAdd) {
+              <option value="promote" i18n>Make independent</option>
+            }
+            @if (canDelete) {
+              <option value="remove" i18n>Remove</option>
+            }
+          </select>
+        } @else {
+          <button type="button" class="btn btn-sm btn-outline-secondary" (click)="rows.splice(i, 1); update()" i18n>Discard</button>
+        }
+      </div>
+      @if (row.action === 'move') {
+        <ng-select class="mt-1" [items]="targets()" bindLabel="name" bindValue="id"
+          placeholder="Choose another item" i18n-placeholder
+          [ngModelOptions]="standalone" [ngModel]="row.target" (ngModelChange)="row.target = $event; update()">
+        </ng-select>
+        @if (loadFailed()) {
+          <div class="small text-danger" i18n>Could not load destinations. Select Reassign again to retry.</div>
+        }
+      } @else if (row.action === 'promote') {
+        <div class="small text-muted" i18n>This will become a separate item with matching disabled.</div>
+      } @else if (row.action === 'remove') {
+        <div class="small text-danger" i18n>The name and ID will no longer redirect after saving.</div>
+      }
+    </div>
+  }
+  @if (canAdd) {
+    <button class="btn btn-sm btn-outline-primary" type="button" (click)="add()" i18n>Add synonym</button>
+  }
+  @if (validationError || error()) {
+    <div class="small text-danger mt-1" role="alert">{{ validationError || error() }}</div>
+  }
+</fieldset>

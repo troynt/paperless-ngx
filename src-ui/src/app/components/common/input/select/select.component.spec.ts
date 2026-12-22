@@ -117,6 +117,9 @@ describe('SelectComponent', () => {
     expect(
       component.searchFn('tax receipt', { id: 11, name: 'Tax\u00e9s 2026' })
     ).toBeFalsy()
+    expect(
+      component.searchFn('old', { name: 'Company', synonyms: ['Old name'] })
+    ).toBe(true)
   })
 
   it('should clear search term on blur after delay', () => {

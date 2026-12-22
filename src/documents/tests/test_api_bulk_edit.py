@@ -183,6 +183,21 @@ class TestBulkEditAPI(DirectoriesMixin, APITestCase):
             [self.doc1.pk],
         )
 
+    def test_bulk_edit_resolves_old_ids_and_case_only_synonyms(self) -> None:
+        alias = Tag.all_objects.create(name="T2", canonical=self.t2)
+        assert Tag.get_or_create_by_name(name__iexact="t2") == (self.t2, False)
+        response = self.client.post(
+            "/api/documents/bulk_edit/",
+            {
+                "documents": [self.doc1.pk],
+                "method": "modify_tags",
+                "parameters": {"add_tags": [alias.pk, self.t2.pk], "remove_tags": []},
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+        assert list(self.doc1.tags.all()) == [self.t2]
+
     @mock.patch("documents.bulk_operations.bulk_update_documents")
     def test_api_add_tag(self, bulk_update_task_mock) -> None:
         self.assertFalse(self.doc1.tags.filter(pk=self.t1.pk).exists())
