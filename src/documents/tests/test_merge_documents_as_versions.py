@@ -10,6 +10,7 @@ from rest_framework.test import APITestCase
 from documents.bulk_edit import merge_as_versions
 from documents.bulk_operations import execute_bulk_operation
 from documents.models import Document
+from documents.models import PendingIndexUpdate
 from documents.serialisers import MergeDocumentsAsVersionsSerializer
 from paperless_testing.factories import UserFactory
 from paperless_testing.permissions import grant_global
@@ -232,10 +233,8 @@ class TestMergeDocumentsAsVersions(TestCase):
 
     @mock.patch("documents.bulk_edit.DocumentsStatusManager")
     @mock.patch("documents.bulk_edit.bulk_update_documents.apply_async")
-    @mock.patch("documents.search.get_backend")
     def test_merges_documents_in_selection_order(
         self,
-        get_backend_mock,
         bulk_update_mock,
         status_manager_mock,
     ) -> None:
@@ -279,10 +278,9 @@ class TestMergeDocumentsAsVersions(TestCase):
         self.assertGreater(root.modified, original_modified)
         self.assertEqual(existing_version.root_document_id, root.id)
 
-        batch = get_backend_mock.return_value.batch_update.return_value.__enter__.return_value
-        self.assertEqual(
-            [call.args[0] for call in batch.remove.call_args_list],
-            [source2.id, source1.id],
+        self.assertCountEqual(
+            PendingIndexUpdate.objects.values_list("pk", flat=True),
+            [root.id, source2.id, source1.id],
         )
         bulk_update_mock.assert_called_once_with(
             kwargs={"document_ids": [root.id]},
@@ -537,10 +535,8 @@ class TestMergeDocumentsAsVersionsAPI(APITestCase):
 
     @mock.patch("documents.bulk_edit.DocumentsStatusManager")
     @mock.patch("documents.bulk_edit.bulk_update_documents.apply_async")
-    @mock.patch("documents.search.get_backend")
     def test_merges_and_returns_documents_as_versions(
         self,
-        get_backend_mock,
         bulk_update_mock,
         status_manager_mock,
     ) -> None:
@@ -572,8 +568,10 @@ class TestMergeDocumentsAsVersionsAPI(APITestCase):
             [version["id"] for version in versions if version["is_root"]],
             [self.doc2.id],
         )
-        batch = get_backend_mock.return_value.batch_update.return_value.__enter__.return_value
-        batch.remove.assert_called_once_with(self.doc1.id)
+        self.assertCountEqual(
+            PendingIndexUpdate.objects.values_list("pk", flat=True),
+            [self.doc1.id, self.doc2.id],
+        )
         bulk_update_mock.assert_called_once_with(
             kwargs={"document_ids": [self.doc2.id]},
             headers={"trigger_source": "system"},

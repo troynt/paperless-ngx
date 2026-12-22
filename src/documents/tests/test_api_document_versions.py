@@ -18,7 +18,10 @@ from documents.filters import EffectiveContentFilter
 from documents.filters import TitleContentFilter
 from documents.models import Document
 from documents.models import Note
+from documents.models import PendingIndexUpdate
 from documents.models import ShareLink
+from documents.search import get_backend
+from documents.search.queue import drain_pending_updates
 from documents.versioning import annotate_effective_content
 from documents.views import DocumentSelectionMixin
 from paperless_testing.dirs import DirectoriesMixin
@@ -274,17 +277,35 @@ class TestDocumentVersioningApi(DirectoriesMixin, APITestCase):
             root_document=root,
         )
 
-        with mock.patch("documents.search.get_backend") as mock_get_backend:
-            mock_backend = mock.MagicMock()
-            mock_get_backend.return_value = mock_backend
-            resp = self.client.delete(
-                f"/api/documents/{root.id}/versions/{version.id}/",
-            )
+        resp = self.client.delete(
+            f"/api/documents/{root.id}/versions/{version.id}/",
+        )
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        mock_backend.remove.assert_called_once_with(version.pk)
-        mock_backend.add_or_update.assert_called_once()
-        self.assertEqual(mock_backend.add_or_update.call_args[0][0].id, root.id)
+        self.assertCountEqual(
+            PendingIndexUpdate.objects.values_list("pk", flat=True),
+            [version.pk, root.pk],
+        )
+
+    def test_delete_version_reindexes_after_early_drain_and_workflow(self) -> None:
+        root = DocumentFactory(title="before")
+        version = DocumentFactory(root_document=root, version_index=1)
+
+        def workflow(**kwargs):
+            drain_pending_updates()
+            Document.objects.filter(pk=root.pk).update(title="workflowresult")
+
+        with mock.patch("documents.views.document_updated.send", side_effect=workflow):
+            response = self.client.delete(
+                f"/api/documents/{root.pk}/versions/{version.pk}/",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(PendingIndexUpdate.objects.get().pk, root.pk)
+        drain_pending_updates()
+        self.assertEqual(
+            get_backend().search_ids("workflowresult", user=None),
+            [root.pk],
+        )
 
     def test_delete_version_returns_403_without_permission(self) -> None:
         owner = UserFactory(username="owner")

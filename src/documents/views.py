@@ -34,6 +34,7 @@ from django.contrib.auth.models import Group
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import connections
+from django.db import transaction
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Avg
@@ -204,6 +205,7 @@ from documents.plugins.date_parsing import get_date_parser
 from documents.regex import safe_regex_fullmatch
 from documents.schema import generate_object_with_permissions_schema
 from documents.search import SearchHit
+from documents.search.queue import queue_index_updates
 from documents.serialisers import AcknowledgeTasksViewSerializer
 from documents.serialisers import BulkDownloadSerializer
 from documents.serialisers import BulkEditObjectsSerializer
@@ -1396,15 +1398,17 @@ class DocumentViewSet(
             partial=serializer_partial,
         )
         serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
+        with transaction.atomic():
+            self.perform_update(serializer)
+            if content_updated and content_doc.id != root_doc.id:
+                content_doc.content = (
+                    str(updated_content) if updated_content is not None else ""
+                )
+                content_doc.save(update_fields=["content", "modified"])
+            queue_index_updates([root_doc.pk])
+
         # The response must reflect the post-move filename and modified time
         flush_pending_file_moves()
-
-        if content_updated and content_doc.id != root_doc.id:
-            content_doc.content = (
-                str(updated_content) if updated_content is not None else ""
-            )
-            content_doc.save(update_fields=["content", "modified"])
 
         try:
             refreshed_doc = self.get_queryset().get(pk=root_doc.pk)
@@ -1416,22 +1420,17 @@ class DocumentViewSet(
             response_data["content"] = content_doc.content
         response = Response(response_data)
 
-        from documents.search import get_backend
-
-        document_updated.send(
-            sender=self.__class__,
-            document=refreshed_doc,
-        )
-
-        # Index the final workflow state, including deletion.
-        backend = get_backend()
-        final_doc = Document.objects.filter(pk=root_doc.pk).first()
-        if final_doc is None:
-            backend.remove(root_doc.pk)
-        else:
-            backend.add_or_update(final_doc)
-
+        self._send_document_updated(refreshed_doc)
         return response
+
+    def _send_document_updated(self, root: Document) -> None:
+        root_id = root.pk
+        try:
+            document_updated.send(sender=self.__class__, document=root)
+        finally:
+            # The initial revision may already have drained before workflows
+            # changed the root, even if a later signal receiver failed.
+            queue_index_updates([root_id])
 
     def list(self, request, *args, **kwargs):
         if not get_boolean(
@@ -1453,11 +1452,13 @@ class DocumentViewSet(
         return Response({"results": serializer.data, "selection_data": selection_data})
 
     def destroy(self, request, *args, **kwargs):
-        from documents.search import get_backend
-
-        get_backend().remove(self.get_object().pk)
+        instance = self.get_object()
         try:
-            return super().destroy(request, *args, **kwargs)
+            with transaction.atomic():
+                doc_id = instance.pk
+                self.perform_destroy(instance)
+                queue_index_updates([doc_id])
+            return Response(status=status.HTTP_204_NO_CONTENT)
         except Exception as e:
             if "Data too long for column" in str(e):
                 logger.warning(
@@ -2014,29 +2015,25 @@ class DocumentViewSet(
             note_serializer.is_valid(raise_exception=True)
 
             try:
-                c = Note.objects.create(
-                    document=doc,
-                    note=note_serializer.validated_data["note"],
-                    format=note_serializer.validated_data["format"],
-                    user=currentUser,
-                )
-                # If audit log is enabled make an entry in the log
-                # about this note change
-                if settings.AUDIT_LOG_ENABLED:
-                    LogEntry.objects.log_create(
-                        instance=doc,
-                        changes={
-                            "Note Added": ["None", c.id],
-                        },
-                        action=LogEntry.Action.UPDATE,
+                with transaction.atomic():
+                    c = Note.objects.create(
+                        document=doc,
+                        note=note_serializer.validated_data["note"],
+                        format=note_serializer.validated_data["format"],
+                        user=currentUser,
                     )
+                    if settings.AUDIT_LOG_ENABLED:
+                        LogEntry.objects.log_create(
+                            instance=doc,
+                            changes={
+                                "Note Added": ["None", c.id],
+                            },
+                            action=LogEntry.Action.UPDATE,
+                        )
 
-                doc.modified = timezone.now()
-                doc.save(update_fields=["modified"])
-
-                from documents.search import get_backend
-
-                get_backend().add_or_update(doc)
+                    doc.modified = timezone.now()
+                    doc.save(update_fields=["modified"])
+                    queue_index_updates([doc.pk])
 
                 notes = serializer.to_representation(doc).get("notes")
 
@@ -2064,23 +2061,20 @@ class DocumentViewSet(
             except ValueError:
                 raise ValidationError({"id": "A valid integer is required."})
             note = get_object_or_404(Note, id=note_id_int, document=doc)
-            if settings.AUDIT_LOG_ENABLED:
-                LogEntry.objects.log_create(
-                    instance=doc,
-                    changes={
-                        "Note Deleted": [note.id, "None"],
-                    },
-                    action=LogEntry.Action.UPDATE,
-                )
+            with transaction.atomic():
+                if settings.AUDIT_LOG_ENABLED:
+                    LogEntry.objects.log_create(
+                        instance=doc,
+                        changes={
+                            "Note Deleted": [note.id, "None"],
+                        },
+                        action=LogEntry.Action.UPDATE,
+                    )
 
-            note.delete()
-
-            doc.modified = timezone.now()
-            doc.save(update_fields=["modified"])
-
-            from documents.search import get_backend
-
-            get_backend().add_or_update(doc)
+                note.delete()
+                doc.modified = timezone.now()
+                doc.save(update_fields=["modified"])
+                queue_index_updates([doc.pk])
 
             notes = serializer.to_representation(doc).get("notes")
 
@@ -2492,15 +2486,12 @@ class DocumentViewSet(
                 "Cannot delete the root/original version. Delete the document instead.",
             )
 
-        from documents.search import get_backend
-
-        _backend = get_backend()
-        _backend.remove(version_doc.pk)
         version_doc_id = version_doc.id
-        version_doc.delete()
-        root_doc.modified = timezone.now()
-        Document.objects.filter(pk=root_doc.pk).update(modified=root_doc.modified)
-        _backend.add_or_update(root_doc)
+        with transaction.atomic():
+            version_doc.delete()
+            root_doc.modified = timezone.now()
+            Document.objects.filter(pk=root_doc.pk).update(modified=root_doc.modified)
+            queue_index_updates([root_doc.pk, version_doc_id])
         if settings.AUDIT_LOG_ENABLED:
             actor = (
                 request.user if request.user and request.user.is_authenticated else None
@@ -2522,10 +2513,7 @@ class DocumentViewSet(
             Document.objects.filter(Q(id=root_doc.id) | Q(root_document=root_doc)),
         ).first()
 
-        document_updated.send(
-            sender=self.__class__,
-            document=root_doc,
-        )
+        self._send_document_updated(root_doc)
         return Response(
             {
                 "result": "OK",
@@ -2576,10 +2564,12 @@ class DocumentViewSet(
 
         version_doc = self._get_version_doc_for_root(root_doc, version_id)
         old_label = version_doc.version_label
-        version_doc.version_label = serializer.validated_data["version_label"]
-        version_doc.save(update_fields=["version_label"])
-        root_doc.modified = timezone.now()
-        Document.objects.filter(pk=root_doc.pk).update(modified=root_doc.modified)
+        with transaction.atomic():
+            version_doc.version_label = serializer.validated_data["version_label"]
+            version_doc.save(update_fields=["version_label"])
+            root_doc.modified = timezone.now()
+            Document.objects.filter(pk=root_doc.pk).update(modified=root_doc.modified)
+            queue_index_updates([root_doc.pk])
 
         if settings.AUDIT_LOG_ENABLED and old_label != version_doc.version_label:
             actor = (
@@ -2598,10 +2588,7 @@ class DocumentViewSet(
                 },
             )
 
-        document_updated.send(
-            sender=self.__class__,
-            document=root_doc,
-        )
+        self._send_document_updated(root_doc)
 
         return Response(
             {
@@ -6084,13 +6071,10 @@ class TrashView(ListModelMixin, PassUserMixin):
                         ],
                     },
                 )
-            for doc in restored:
-                doc.restore(strict=False)
-            if restored:
-                from documents.search import get_backend
-
-                with get_backend().batch_update() as batch:
-                    batch.add_or_update_ids([doc.pk for doc in restored])
+            with transaction.atomic():
+                for doc in restored:
+                    doc.restore(strict=False)
+                queue_index_updates(doc.pk for doc in restored)
         elif action == "empty":
             if doc_ids is None:
                 doc_ids = [doc.id for doc in docs]

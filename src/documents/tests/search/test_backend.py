@@ -20,6 +20,7 @@ from documents.search._backend import get_backend
 from documents.search._backend import reset_backend
 from documents.search._schema import REBUILD_MARKER
 from documents.search._schema import needs_rebuild
+from documents.search.queue import drain_pending_updates
 from documents.signals.handlers import add_to_index
 from paperless_testing.dirs import PaperlessDirs
 from paperless_testing.factories import CorrespondentFactory
@@ -1485,9 +1486,10 @@ class TestVersionIndexing:
             root_document=root,
             version_index=1,
         )
-        mocker.patch("documents.search.get_backend", return_value=backend)
+        mocker.patch("documents.search.queue.get_backend", return_value=backend)
 
         add_to_index(sender=None, document=version)
+        drain_pending_updates()
 
         assert backend.search_ids("unprotected", user=None) == [root.pk]
 

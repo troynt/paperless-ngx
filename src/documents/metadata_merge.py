@@ -15,6 +15,7 @@ from documents.models import WorkflowAction
 from documents.models import WorkflowTrigger
 from documents.permissions import permitted_document_ids
 from documents.permissions import permitted_object_ids
+from documents.search.queue import queue_index_updates
 from documents.tasks import bulk_update_documents
 from paperless_mail.models import MailRule
 
@@ -151,6 +152,7 @@ def merge_metadata(
         model.objects.filter(pk__in=source_ids).delete()
     live_ids = [pk for pk, deleted in affected.items() if deleted is None]
     if live_ids:
+        queue_index_updates(live_ids)
         transaction.on_commit(
             lambda: bulk_update_documents.apply_async(
                 kwargs={"document_ids": live_ids},

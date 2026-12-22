@@ -15,6 +15,7 @@ from documents.bulk_operations import execute_bulk_operation
 from documents.models import Correspondent
 from documents.models import Document
 from documents.models import PaperlessTask
+from documents.models import PendingIndexUpdate
 from documents.signals.handlers import before_task_publish_handler
 from documents.signals.handlers import task_failure_handler
 from documents.signals.handlers import task_postrun_handler
@@ -307,6 +308,7 @@ def test_delete_task_without_audit_log(bulk_setup, settings):
         result = execute_bulk_operation("delete", [doc.pk], {}, user.pk)
     assert result == {"operation": "delete", "document_count": 1}
     assert not Document.objects.filter(pk=doc.pk).exists()
+    assert PendingIndexUpdate.objects.filter(pk=doc.pk).exists()
 
 
 @pytest.mark.django_db
@@ -328,7 +330,29 @@ def test_metadata_task_without_audit_log(bulk_setup, settings):
         )
     doc.refresh_from_db()
     assert doc.correspondent_id == correspondent.pk
+    assert PendingIndexUpdate.objects.filter(pk=doc.pk).exists()
     assert result == {"operation": "set_correspondent", "document_count": 1}
+
+
+@pytest.mark.django_db
+def test_metadata_edit_rolls_back_when_queue_write_fails(bulk_setup):
+    user, _, doc, correspondent = bulk_setup
+    original = doc.correspondent_id
+    with (
+        mock.patch(
+            "documents.bulk_operations.queue_index_updates",
+            side_effect=RuntimeError("queue unavailable"),
+        ),
+        pytest.raises(RuntimeError, match="queue unavailable"),
+    ):
+        execute_bulk_operation(
+            "set_correspondent",
+            [doc.pk],
+            {"correspondent": correspondent.pk},
+            user.pk,
+        )
+    doc.refresh_from_db()
+    assert doc.correspondent_id == original
 
 
 @pytest.mark.django_db

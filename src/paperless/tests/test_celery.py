@@ -14,6 +14,7 @@ from django.db import OperationalError
 from django.test import override_settings
 from pytest_mock import MockerFixture
 
+from documents.models import PendingIndexUpdate
 from documents.models import Tag
 from documents.models import Workflow
 from documents.models import WorkflowTrigger
@@ -79,6 +80,15 @@ class TestScheduledDispatch:
             return publish.called
 
         return run
+
+    def test_recovers_pending_search_updates(
+        self,
+        dispatch: Callable[[str], bool],
+    ) -> None:
+        name = "Recover pending search updates"
+        assert not dispatch(name)
+        PendingIndexUpdate.objects.create(document_id=1)
+        assert dispatch(name)
 
     def test_mail_tracks_enabled_rules_without_restart(
         self,

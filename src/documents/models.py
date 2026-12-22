@@ -258,6 +258,17 @@ class StoragePath(MatchingModel):
         verbose_name_plural = _("storage paths")
 
 
+class PendingIndexUpdate(models.Model):
+    # Not a foreign key: removals must survive deletion of the document.
+    document_id = models.PositiveBigIntegerField(primary_key=True)
+    revision = models.UUIDField(default=uuid.uuid4)
+    queued_at = models.DateTimeField(default=timezone.now, db_index=True)
+    ready_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    def __str__(self) -> str:
+        return f"Index update for document {self.document_id}"
+
+
 class Document(SoftDeleteModel, ModelWithOwner):  # type: ignore[django-manager-missing]
     MAX_STORED_FILENAME_LENGTH: Final[int] = 1024
     # Written only by the file mover, the consumer's file placement and the

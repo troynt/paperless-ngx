@@ -55,6 +55,7 @@ from documents.models import WorkflowRun
 from documents.models import WorkflowTrigger
 from documents.permissions import restrict_queryset_to_visible
 from documents.plugins.helpers import DocumentsStatusManager
+from documents.search.queue import queue_index_updates
 from documents.templating.utils import convert_format_str_to_template_format
 from documents.utils import copy_file_with_basic_stats
 from documents.workflows.actions import build_workflow_action_context
@@ -596,14 +597,7 @@ def cleanup_user_deletion(sender, instance: User | Group, **kwargs) -> None:
 
 
 def add_to_index(sender, document, **kwargs) -> None:
-    from documents.search import get_backend
-
-    # A newly consumed version is not searchable on its own, its content
-    # becomes the effective_content of the root document
-    if document.root_document_id:
-        document = document.root_document
-
-    get_backend().add_or_update(document)
+    queue_index_updates([document.root_document_id or document.pk])
 
 
 def run_workflows_added(

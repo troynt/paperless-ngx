@@ -473,6 +473,26 @@ may need to recreate the index manually.
 document_index {reindex,optimize} [--recreate] [--if-needed]
 ```
 
+Paperless stores its Tantivy full-text index in `PAPERLESS_DATA_DIR/index`.
+When the writer is idle, Paperless schedules indexing immediately after the
+database transaction commits. Edits arriving while the writer is busy are
+combined in subsequent batches of up to 500 documents.
+
+Repeated edits refresh the pending document without moving it to the back
+of the queue. With the default Redis cache, a worker renews its temporary
+lease between batches and yields if it loses ownership. If another worker
+holds the lease, Paperless schedules a retry near its expiry. The database
+holds pending changes and the filesystem lock still protects every write.
+Losing Redis state can delay indexing but does not erase pending changes.
+Keep both the Celery worker and scheduler running: the scheduler checks every
+minute for pending work left by interrupted or failed tasks.
+If the filesystem lock is busy, Celery retries after one to three seconds.
+The worker checks its 30-second time budget between batches. If a document
+cannot be converted, the worker commits the rest of the batch and leaves
+the failed document queued for retry after one minute.
+Autocomplete omits pending documents for non-superusers and pauses for
+those users while more than 1,000 changes are pending.
+
 Specify `reindex` to rebuild the index from all documents in the database. This
 may take some time.
 
@@ -482,9 +502,6 @@ index is corrupted or you want a fully clean rebuild.
 Pass `--if-needed` to skip the rebuild if the index is already up to date (schema
 version, schema fingerprint and search language all match). Safe to run on every
 startup or upgrade.
-
-Specify `optimize` to optimize the index. This command is regularly invoked by the
-task scheduler.
 
 !!! note
 

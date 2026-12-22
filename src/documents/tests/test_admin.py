@@ -16,6 +16,7 @@ from documents.models import Document
 from documents.models import Tag
 from documents.search import get_backend
 from documents.search import reset_backend
+from documents.search.queue import drain_pending_updates
 from paperless.admin import PaperlessUserAdmin
 from paperless_testing.dirs import DirectoriesMixin
 from paperless_testing.factories import DocumentFactory
@@ -64,6 +65,7 @@ class TestDocumentAdmin(DirectoriesMixin, TestCase):
 
         doc.title = "new title"
         self.doc_admin.save_model(None, doc, None, None)
+        drain_pending_updates()
 
         self.assertEqual(self.get_document_from_index(doc)["id"], [doc.id])
 
@@ -73,6 +75,7 @@ class TestDocumentAdmin(DirectoriesMixin, TestCase):
         self.assertIsNotNone(self.get_document_from_index(doc))
 
         self.doc_admin.delete_model(None, doc)
+        drain_pending_updates()
 
         self.assertIsNone(self.get_document_from_index(doc))
 
@@ -86,9 +89,25 @@ class TestDocumentAdmin(DirectoriesMixin, TestCase):
             self.assertIsNotNone(self.get_document_from_index(doc))
 
         self.doc_admin.delete_queryset(None, Document.objects.all())
+        drain_pending_updates()
 
         for doc in docs:
             self.assertIsNone(self.get_document_from_index(doc))
+
+    def test_delete_queryset_refreshes_root_after_version_deletion(self) -> None:
+        root = DocumentFactory(content="previouscontent")
+        version = DocumentFactory(
+            root_document=root,
+            version_index=1,
+            content="currentcontent",
+        )
+        backend = get_backend()
+        backend.add_or_update(root)
+        self.assertEqual(backend.search_ids("currentcontent", user=None), [root.pk])
+        self.doc_admin.delete_queryset(None, Document.objects.filter(pk=version.pk))
+        drain_pending_updates()
+        self.assertEqual(backend.search_ids("previouscontent", user=None), [root.pk])
+        self.assertEqual(backend.search_ids("currentcontent", user=None), [])
 
 
 @pytest.mark.django_db

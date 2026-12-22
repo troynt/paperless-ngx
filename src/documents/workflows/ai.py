@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import TypeVar
 
 from django.contrib.auth.models import User
+from django.db import transaction
 
 from documents.models import Correspondent
 from documents.models import Document
@@ -13,6 +14,7 @@ from documents.models import MergeableModel
 from documents.models import StoragePath
 from documents.models import Tag
 from documents.models import WorkflowAction
+from documents.search.queue import queue_index_updates
 from paperless.config import AIConfig
 from paperless_ai.ai_classifier import get_ai_document_classification
 from paperless_ai.ai_classifier import get_llm_output_language
@@ -258,11 +260,12 @@ def apply_ai_suggestions_to_document(
         direct_updated_fields = [
             field for field in updated_fields if field in DIRECT_FIELDS.values()
         ]
-        document.save(update_fields=[*direct_updated_fields, "modified"])
-
-    # Tags at the end so m2m_changed doesn't trigger db and overwrite other changes
-    if tags_to_add:
-        document.add_nested_tags(tags_to_add)
+        with transaction.atomic():
+            document.save(update_fields=[*direct_updated_fields, "modified"])
+            # Save direct fields before m2m_changed can refresh the instance.
+            if tags_to_add:
+                document.add_nested_tags(tags_to_add)
+            queue_index_updates([document.root_document_id or document.pk])
 
     logger.info(
         "Applied AI suggestions %s to document %s",

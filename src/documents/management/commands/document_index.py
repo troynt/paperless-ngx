@@ -5,10 +5,10 @@ from django.db import transaction
 
 from documents.management.commands.base import PaperlessCommand
 from documents.models import Document
+from documents.search import TantivyBackend
 from documents.search import get_backend
 from documents.search import needs_rebuild
 from documents.search import reset_backend
-from documents.search import wipe_index
 
 logger = logging.getLogger("paperless.management.document_index")
 
@@ -64,8 +64,13 @@ class Command(PaperlessCommand):
                 if options.get("if_needed") and not needs_rebuild(settings.INDEX_DIR):
                     self.stdout.write("Search index is up to date.")
                     return
-                if options.get("recreate"):
-                    wipe_index(settings.INDEX_DIR)
+                # Rebuild wipes under the writer lock. --recreate skips opening
+                # the old index altogether, even if it is unreadable.
+                backend = (
+                    TantivyBackend(settings.INDEX_DIR)
+                    if options.get("recreate")
+                    else get_backend()
+                )
 
                 documents = (
                     Document.objects.filter(root_document__isnull=True)
@@ -84,18 +89,17 @@ class Command(PaperlessCommand):
                         "versions__barcodes",
                     )
                 )
-                total = documents.count()
                 rebuild_kwargs = {}
                 if options.get("heap_size_mb") is not None:
                     rebuild_kwargs["writer_heap_bytes"] = (
                         options["heap_size_mb"] * 1_000_000
                     )
-                get_backend().rebuild(
+                backend.rebuild(
                     documents,
                     iter_wrapper=lambda pairs: self.track(
                         pairs,
                         description="Indexing documents...",
-                        total=total,
+                        total=documents.count(),
                     ),
                     **rebuild_kwargs,
                 )

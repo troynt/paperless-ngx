@@ -48,6 +48,7 @@ from documents.parsers import rasterize_pdf_page
 from documents.permissions import has_perms_owner_aware
 from documents.permissions import permitted_object_ids
 from documents.regex import safe_regex_fullmatch
+from documents.search.queue import queue_index_updates
 from documents.validators import monetary_validator
 from documents.versioning import get_root_document
 from paperless.parsers.utils import get_page_count_for_pdf
@@ -312,7 +313,7 @@ def run_zone_extraction(
     Run all matching templates when no templates are given.
 
     The root document's modified time is bumped when any value was written.
-    Callers finish the edit (index, signals) themselves; see zone_results_written.
+    Callers send the update signals; see zone_results_written.
     """
     if templates is None:
         templates = get_templates_for_document(document)
@@ -328,11 +329,12 @@ def run_zone_extraction(
         label=label,
         is_image=source.is_image if source else False,
     )
-    results = apply_zone_plans(get_root_document(document), plans, label=label)
-    if zone_results_written(results):
-        Document.objects.filter(pk=get_root_document(document).pk).update(
-            modified=timezone.now(),
-        )
+    root = get_root_document(document)
+    with transaction.atomic():
+        results = apply_zone_plans(root, plans, label=label)
+        if zone_results_written(results):
+            Document.objects.filter(pk=root.pk).update(modified=timezone.now())
+            queue_index_updates([root.pk])
     return results
 
 

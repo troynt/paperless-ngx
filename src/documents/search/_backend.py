@@ -31,9 +31,9 @@ from documents.search._query import parse_simple_title_query
 from documents.search._query import parse_user_query
 from documents.search._schema import _write_sentinels
 from documents.search._schema import build_schema
+from documents.search._schema import index_lock_path
 from documents.search._schema import open_or_rebuild_index
 from documents.search._schema import rebuild_in_progress
-from documents.search._schema import wipe_index
 from documents.search._tokenizer import ascii_fold
 from documents.search._tokenizer import autocomplete_tokens
 from documents.search._tokenizer import register_tokenizers
@@ -77,6 +77,7 @@ T = TypeVar("T")
 # Upper bound on autocomplete suggestions. tantivy sizes its collector from the
 # requested limit, so an unbounded value aborts the whole process on allocation.
 MAX_AUTOCOMPLETE_LIMIT = 1000
+_MAX_PENDING_EXCLUSIONS = 1000
 
 
 class ViewerGrant(NamedTuple):
@@ -185,6 +186,10 @@ class SearchIndexLockError(Exception):
     """Raised when the search index file lock cannot be acquired within the timeout."""
 
 
+class DocumentConversionError(ValueError):
+    """A document could not be represented in the search index."""
+
+
 class WriteBatch:
     """
     Context manager for bulk index operations with file locking.
@@ -213,16 +218,17 @@ class WriteBatch:
         return self._raw_writer
 
     def __enter__(self) -> Self:
-        lock_path = self._backend._path / ".tantivy.lock"
+        lock_path = index_lock_path(self._backend._path)
         self._lock = filelock.FileLock(str(lock_path))
-        for attempt in range(_LOCK_RETRY_ATTEMPTS):
+        attempts = 1 if self._lock_timeout == 0 else _LOCK_RETRY_ATTEMPTS
+        for attempt in range(attempts):
             try:
                 self._lock.acquire(timeout=self._lock_timeout)
                 break
             except filelock.Timeout:
-                if attempt == _LOCK_RETRY_ATTEMPTS - 1:
+                if attempt == attempts - 1:
                     raise SearchIndexLockError(
-                        f"Could not acquire index lock after {_LOCK_RETRY_ATTEMPTS} "
+                        f"Could not acquire index lock after {attempts} "
                         f"attempts (timeout={self._lock_timeout}s each)",
                     )
                 sleep_s = random.uniform(
@@ -250,22 +256,34 @@ class WriteBatch:
         # collected. Reopening fresh here always picks up the current
         # on-disk state. The long-lived self._backend._index is used for
         # reads only and is reloaded (not reopened) after commit below.
-        write_index = tantivy.Index(
-            build_schema(),
-            path=str(self._backend._path),
-        )
-        register_tokenizers(write_index, settings.SEARCH_LANGUAGE)
-        self._raw_writer = write_index.writer()
+        try:
+            write_index = tantivy.Index(
+                build_schema(),
+                path=str(self._backend._path),
+            )
+            register_tokenizers(write_index, settings.SEARCH_LANGUAGE)
+            self._raw_writer = write_index.writer()
+        finally:
+            # __exit__ isn't called when opening the writer fails.
+            if self._raw_writer is None:
+                self._lock.release()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
             if exc_type is None:
+                started = time.monotonic()
                 self._writer.commit()
+                committed = time.monotonic()
                 # Wait for background merge threads to finish before releasing
                 # the file lock so the next writer doesn't race against an
                 # in-progress merge on the same index files.
                 self._writer.wait_merging_threads()
+                logger.debug(
+                    "Search index commit %.3fs, merge %.3fs",
+                    committed - started,
+                    time.monotonic() - committed,
+                )
                 self._backend._index.reload()
         finally:
             # Always release the writer (and Tantivy's internal writer lock),
@@ -304,7 +322,12 @@ class WriteBatch:
             tantivy.Query.term_query(self._backend._schema, "id", doc_id),
         )
 
-    def add_or_update_ids(self, ids: Sequence[int]) -> None:
+    def add_or_update_ids(
+        self,
+        ids: Sequence[int],
+        *,
+        conversion_errors: dict[int, DocumentConversionError] | None = None,
+    ) -> None:
         """
         Add or update multiple documents in the batch by primary key.
 
@@ -315,14 +338,13 @@ class WriteBatch:
         this whenever more than one document is being written in the same
         batch.
 
-        An id with no matching document (e.g. deleted between the caller
-        collecting ids and the batch running) is silently skipped, matching
-        ``add_or_update()``'s existing single-document deferred-task behavior
-        rather than erroring or leaving a stale index entry. The id of a
-        version stands for its root document.
+        Remove stale entries for missing, trashed or merged ids. A version
+        also refreshes its root document.
 
         Args:
             ids: Primary keys of Document instances to index
+            conversion_errors: If supplied, keep the previous entry for failed
+                roots and record the affected input IDs instead of aborting.
         """
         from documents.models import Document
         from documents.versioning import annotate_effective_content
@@ -343,14 +365,40 @@ class WriteBatch:
                 "versions__barcodes",
             ),
         )
+        requested = set(ids)
+        stale_ids = requested.copy()
         for document, grant in _DocumentViewerStream(queryset, chunk_size=1000):
+            stale_ids.discard(document.pk)
+            try:
+                doc = self._backend._build_tantivy_doc(
+                    document,
+                    viewer_ids=grant.viewer_ids,
+                    viewer_group_ids=grant.viewer_group_ids,
+                )
+            except (
+                AttributeError,
+                KeyError,
+                OverflowError,
+                RuntimeError,
+                TypeError,
+                ValueError,
+            ) as exc:
+                error = DocumentConversionError(
+                    f"Failed to convert document {document.pk} for indexing",
+                )
+                if conversion_errors is None:
+                    raise error from exc
+                error.__cause__ = exc
+                # A queued version stands for its root. Retry the original
+                # revision(s), even when only a version was requested.
+                affected = {document.pk, *(v.pk for v in document.versions.all())}
+                for pk in requested.intersection(affected):
+                    conversion_errors[pk] = error
+                continue
             self.remove(document.pk)
-            doc = self._backend._build_tantivy_doc(
-                document,
-                viewer_ids=grant.viewer_ids,
-                viewer_group_ids=grant.viewer_group_ids,
-            )
             self._writer.add_document(doc)
+        for doc_id in stale_ids:
+            self.remove(doc_id)
 
 
 def build_permission_filter(
@@ -438,6 +486,7 @@ class TantivyBackend:
         self._path = path
         self._raw_index: tantivy.Index | None = None
         self._raw_schema: tantivy.Schema | None = None
+        self._autocomplete_generation: tuple[int, int, int] | None = None
 
     @property
     def _index(self) -> tantivy.Index:
@@ -449,7 +498,7 @@ class TantivyBackend:
         assert self._raw_schema is not None, "Schema not open; call open() first"
         return self._raw_schema
 
-    def open(self) -> None:
+    def open(self, *, lock_timeout: float = 30) -> None:
         """
         Open or rebuild the index as needed.
 
@@ -459,7 +508,15 @@ class TantivyBackend:
         """
         if self._raw_index is not None:
             return  # pragma: no cover
-        self._raw_index = open_or_rebuild_index(self._path)
+        try:
+            self._raw_index = open_or_rebuild_index(
+                self._path,
+                lock_timeout=lock_timeout,
+            )
+        except filelock.Timeout as exc:
+            raise SearchIndexLockError(
+                "Could not acquire index initialization lock",
+            ) from exc
         register_tokenizers(self._raw_index, settings.SEARCH_LANGUAGE)
         self._raw_schema = self._raw_index.schema
 
@@ -471,6 +528,7 @@ class TantivyBackend:
         """
         self._raw_index = None
         self._raw_schema = None
+        self._autocomplete_generation = None
 
     def _ensure_open(self) -> None:
         """Ensure the index is open before operations."""
@@ -1016,14 +1074,45 @@ class TantivyBackend:
         if not normalized_term:
             return []
 
-        searcher = self._index.searcher()
-
         permission_query = None
         # Intersect with permission filter so autocomplete words from
         # invisible documents don't leak to other users.
         if user is not None and not user.is_superuser:
-            permission_query = self._build_permission_filter(user)
+            from documents.models import PendingIndexUpdate
 
+            permission_query = self._build_permission_filter(user)
+            # Unlike normal search, suggestions have no ORM visibility check.
+            # Don't use stale grants while a permission change is pending.
+            pending = list(
+                PendingIndexUpdate.objects.values_list("pk", flat=True)[
+                    : _MAX_PENDING_EXCLUSIONS + 1
+                ],
+            )
+            if len(pending) > _MAX_PENDING_EXCLUSIONS:
+                # Never use a partial exclusion list during a large import.
+                return []
+            if pending:
+                permission_query = tantivy.Query.boolean_query(
+                    [
+                        (tantivy.Occur.Must, permission_query),
+                        (
+                            tantivy.Occur.MustNot,
+                            tantivy.Query.term_set_query(self._schema, "id", pending),
+                        ),
+                    ],
+                )
+            # A different process may have committed and acknowledged changes
+            # before this reader's background watcher noticed the new meta.json.
+            try:
+                meta = (self._path / "meta.json").stat()
+            except FileNotFoundError:
+                return []  # Rebuilding.
+            generation = (meta.st_ino, meta.st_mtime_ns, meta.st_ctime_ns)
+            if generation != self._autocomplete_generation:
+                self._index.reload()
+                self._autocomplete_generation = generation
+
+        searcher = self._index.searcher()
         matches = searcher.terms_with_prefix(
             "autocomplete_word",
             normalized_term,
@@ -1148,7 +1237,6 @@ class TantivyBackend:
                 writer's threads). Larger values buffer more docs in RAM before
                 flushing a segment, deferring merge work; they do not avoid it.
         """
-        wipe_index(self._path)
         # The marker covers the window where the empty index is already stamped
         # as current but not yet populated, so an interrupted rebuild is retried.
         with rebuild_in_progress(self._path):
@@ -1254,7 +1342,7 @@ _backend_path: Path | None = None  # tracks which INDEX_DIR the singleton uses
 _backend_lock = threading.RLock()
 
 
-def get_backend() -> TantivyBackend:
+def get_backend(*, lock_timeout: float = 30) -> TantivyBackend:
     """
     Get the global backend instance with thread safety.
 
@@ -1279,11 +1367,11 @@ def get_backend() -> TantivyBackend:
         if _backend is not None and _backend_path == current_path:
             return _backend  # pragma: no cover
 
+        backend = TantivyBackend(path=current_path)
+        backend.open(lock_timeout=lock_timeout)
         if _backend is not None:
             _backend.close()
-
-        _backend = TantivyBackend(path=current_path)
-        _backend.open()
+        _backend = backend
         _backend_path = current_path
 
         return _backend

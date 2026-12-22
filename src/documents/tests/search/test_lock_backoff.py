@@ -2,20 +2,41 @@
 
 from __future__ import annotations
 
-import logging
+from datetime import timedelta
+from time import monotonic
 from typing import TYPE_CHECKING
+from unittest.mock import ANY
 
 import filelock
 import pytest
+from django.conf import settings
+from django.core.cache import cache
+from django.core.cache.backends.redis import RedisCache
+from django.db import transaction
+from django.utils import timezone
+from redis.exceptions import LockNotOwnedError
+from redis.exceptions import RedisError
 
+from documents.models import Document
+from documents.models import PendingIndexUpdate
+from documents.search import get_backend
+from documents.search import reset_backend
 from documents.search._backend import _LOCK_BACKOFF_CAP
 from documents.search._backend import _LOCK_RETRY_ATTEMPTS
 from documents.search._backend import _LOCK_TIMEOUT_SECONDS
+from documents.search._backend import DocumentConversionError
 from documents.search._backend import SearchIndexLockError
 from documents.search._backend import TantivyBackend
+from documents.search._backend import WriteBatch
+from documents.search._schema import index_lock_path
+from documents.search.queue import _WAKE_KEY
+from documents.search.queue import _redis_client
+from documents.search.queue import queue_index_updates
+from documents.tasks import drain_search_index
 from documents.tasks import index_document
 from documents.tasks import remove_document_from_index
 from paperless_testing.factories import DocumentFactory
+from paperless_testing.factories import UserFactory
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -173,76 +194,452 @@ class TestAddOrUpdateDeferredScheduling:
 
 
 @pytest.mark.django_db
-class TestIndexDocumentTask:
-    """Test the deferred index_document and remove_document_from_index Celery tasks."""
-
-    def test_index_document_task_skips_deleted_document(
+@pytest.mark.usefixtures("paperless_dirs")
+class TestPendingIndexUpdates:
+    def test_burst_wakes_once_after_commit(
         self,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """index_document with a non-existent doc_id must return cleanly and log INFO."""
-        nonexistent_id = 999999
-
-        with caplog.at_level(logging.INFO, logger="paperless.tasks"):
-            index_document(nonexistent_id)
-
-        assert any("no longer exists" in record.message for record in caplog.records), (
-            "Expected INFO log about missing document"
-        )
-
-    def test_index_document_task_indexes_existing_document(
-        self,
-        backend: TantivyBackend,
+        django_capture_on_commit_callbacks,
         mocker: MockerFixture,
     ) -> None:
-        """index_document task must add the document to the index via batch_update."""
-        doc = DocumentFactory(content="via deferred task")
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        with django_capture_on_commit_callbacks(execute=True):
+            with transaction.atomic():
+                queue_index_updates([123])
+                transaction.set_rollback(True)
+            queue_index_updates([1, 1, 2])
+            queue_index_updates([2, 3])
+            queue_index_updates([3])
+            wake.assert_not_called()
+        wake.assert_called_once_with(countdown=0, kwargs={"wake_token": ANY})
+        assert set(PendingIndexUpdate.objects.values_list("pk", flat=True)) == {1, 2, 3}
+        drain_search_index(**wake.call_args.kwargs["kwargs"])
 
-        # get_backend is imported lazily inside the task: `from documents.search import get_backend`
-        mocker.patch(
-            "documents.search.get_backend",
-            return_value=backend,
-        )
-        index_document(doc.pk)
-
-        ids = backend.search_ids("deferred task", user=None)
-        assert doc.pk in ids
-
-    def test_remove_document_from_index_task_removes_existing_document(
+    def test_idle_single_edit_wakes_immediately_and_coalesces_bulk_writes(
         self,
-        backend: TantivyBackend,
+        django_capture_on_commit_callbacks,
         mocker: MockerFixture,
     ) -> None:
-        """remove_document_from_index task must remove the document from the index."""
-        doc = DocumentFactory(content="will be removed by deferred task")
-        backend.add_or_update(doc)
-        assert doc.pk in backend.search_ids("removed", user=None)
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([1, 1])
+            queue_index_updates([2])
+        wake.assert_called_once_with(countdown=0, kwargs={"wake_token": ANY})
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([3, 4])
+            queue_index_updates([5, 6])
+        wake.assert_called_once_with(countdown=0, kwargs={"wake_token": ANY})
+        drain_search_index(**wake.call_args.kwargs["kwargs"])
+        wake.reset_mock()
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([11])
+        wake.assert_called_once_with(countdown=0, kwargs={"wake_token": ANY})
 
-        mocker.patch("documents.search.get_backend", return_value=backend)
+    def test_publish_failure_leaves_work_for_beat(
+        self,
+        django_capture_on_commit_callbacks,
+        mocker: MockerFixture,
+    ) -> None:
+        doc = DocumentFactory(content="recoverable")
+        publish = mocker.patch.object(
+            drain_search_index,
+            "apply_async",
+            side_effect=ConnectionError("broker unavailable"),
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([doc.pk])
+        publish.assert_called_once()
+        assert PendingIndexUpdate.objects.filter(pk=doc.pk).exists()
+        publish.side_effect = None
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([doc.pk])
+        assert publish.call_count == 2
+        drain_search_index(**publish.call_args.kwargs["kwargs"])
+        assert get_backend().search_ids("recoverable", user=None) == [doc.pk]
+
+    def test_stale_worker_cannot_clear_successor_wake(
+        self,
+        django_capture_on_commit_callbacks,
+        mocker: MockerFixture,
+    ) -> None:
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([1])
+        first = wake.call_args.kwargs["kwargs"]
+        cache.delete(_WAKE_KEY)
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([2])
+        successor = wake.call_args.kwargs["kwargs"]
+        drain_search_index(**first)
+        assert cache.get(_WAKE_KEY) == successor["wake_token"]
+        drain_search_index(**successor)
+        assert cache.get(_WAKE_KEY) is None
+
+    def test_cold_open_retries_without_waiting(self, mocker: MockerFixture) -> None:
+        reset_backend()
+        doc = DocumentFactory(title="coldstart")
+        queue_index_updates([doc.pk])
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        with filelock.FileLock(index_lock_path(settings.INDEX_DIR)):
+            started = monotonic()
+            drain_search_index()
+            assert monotonic() - started < 1
+        assert 1 <= wake.call_args.kwargs["countdown"] <= 3
+        drain_search_index(**wake.call_args.kwargs["kwargs"])
+        assert get_backend().search_ids("coldstart", user=None) == [doc.pk]
+
+    def test_reconciles_latest_state_in_one_commit(self, mocker: MockerFixture) -> None:
+        backend = get_backend()
+        removed = DocumentFactory(title="trashed")
+        backend.add_or_update(removed)
+        doc = DocumentFactory(title="before")
+        write = mocker.spy(backend, "batch_update")
+        index_document(removed.pk)
+        removed.delete()
+        queue_index_updates([doc.pk, removed.pk])
+        Document.objects.filter(pk=doc.pk).update(title="after")
+        # A delayed legacy removal must not erase a live document.
         remove_document_from_index(doc.pk)
+        write.assert_not_called()
+        drain_search_index()
+        drain_search_index()
+        write.assert_called_once()
+        assert backend.search_ids("after", user=None) == [doc.pk]
+        assert backend.search_ids("trashed", user=None) == []
+        assert not PendingIndexUpdate.objects.exists()
 
-        assert doc.pk not in backend.search_ids("removed", user=None)
+    def test_busy_writer_never_waits_or_drops_work(self, mocker: MockerFixture) -> None:
+        backend = get_backend()
+        doc = DocumentFactory(title="retained")
+        queue_index_updates([doc.pk])
+        sleep = mocker.patch("documents.search._backend.time.sleep")
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        with filelock.FileLock(index_lock_path(backend._path)):
+            drain_search_index()
+        sleep.assert_not_called()
+        wake.assert_called_once()
+        assert 1 <= wake.call_args.kwargs["countdown"] <= 3
+        assert PendingIndexUpdate.objects.filter(pk=doc.pk).exists()
+        drain_search_index()
+        assert backend.search_ids("retained", user=None) == [doc.pk]
 
-    def test_task_does_not_swallow_lock_error(
+    def test_rebuild_excludes_incremental_writes(self, mocker: MockerFixture) -> None:
+        backend = get_backend()
+        doc = DocumentFactory(title="pending")
+        queue_index_updates([doc.pk])
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+
+        def during_rebuild(pairs):
+            drain_search_index()
+            wake.assert_called_once()
+            assert PendingIndexUpdate.objects.filter(pk=doc.pk).exists()
+            yield from pairs
+
+        backend.rebuild(Document.objects.none(), iter_wrapper=during_rebuild)
+        drain_search_index()
+        assert backend.search_ids("pending", user=None) == [doc.pk]
+
+    def test_redis_clients_share_a_pool(self) -> None:
+        with _redis_client() as first, _redis_client() as second:
+            assert first.connection_pool is second.connection_pool
+
+    @pytest.fixture
+    def redis_client(self, mocker: MockerFixture):
+        mocker.patch(
+            "documents.search.queue.caches",
+            {"default": mocker.Mock(spec=RedisCache)},
+        )
+        client = mocker.patch("documents.search.queue._redis_client")
+        return client.return_value.__enter__.return_value
+
+    @pytest.fixture
+    def lease(self, redis_client):
+        return redis_client.lock.return_value
+
+    def test_losing_worker_does_not_attempt_tantivy_write(
+        self,
+        lease,
+        redis_client,
+        mocker: MockerFixture,
+    ) -> None:
+        doc = DocumentFactory()
+        queue_index_updates([doc.pk])
+        lease.acquire.return_value = False
+        redis_client.pttl.return_value = 4200
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        write = mocker.spy(get_backend(), "batch_update")
+        drain_search_index()
+        drain_search_index()
+        write.assert_not_called()
+        wake.assert_called_once()
+        assert 4.2 <= wake.call_args.kwargs["countdown"] <= 5.2
+        lease.release.assert_not_called()
+        assert PendingIndexUpdate.objects.filter(pk=doc.pk).exists()
+        lease.acquire.return_value = True
+        drain_search_index()
+        write.assert_called_once()
+        assert not PendingIndexUpdate.objects.exists()
+
+    def test_lost_lease_preserves_newer_revision(
+        self,
+        lease,
+        mocker: MockerFixture,
+    ) -> None:
+        doc = DocumentFactory(title="before")
+        queue_index_updates([doc.pk])
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+
+        def lose_lease():
+            cache.clear()
+            Document.objects.filter(pk=doc.pk).update(title="after")
+            queue_index_updates([doc.pk])
+            raise LockNotOwnedError("expired")
+
+        lease.release.side_effect = lose_lease
+        drain_search_index()
+        wake.assert_called_once_with(countdown=0, kwargs={"wake_token": ANY})
+        lease.release.side_effect = None
+        drain_search_index()
+        assert get_backend().search_ids("after", user=None) == [doc.pk]
+
+    def test_unavailable_lease_still_respects_file_lock(
+        self,
+        lease,
+        mocker: MockerFixture,
+    ) -> None:
+        doc = DocumentFactory(title="retained")
+        queue_index_updates([doc.pk])
+        lease.acquire.side_effect = RedisError("unavailable")
+        mocker.patch.object(drain_search_index, "apply_async")
+        backend = get_backend()
+        with filelock.FileLock(index_lock_path(backend._path)):
+            drain_search_index()
+        assert PendingIndexUpdate.objects.filter(pk=doc.pk).exists()
+        drain_search_index()
+        assert backend.search_ids("retained", user=None) == [doc.pk]
+
+    def test_backlog_continues_in_bounded_batches(
+        self,
+        lease,
+        mocker: MockerFixture,
+    ) -> None:
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        write = mocker.spy(get_backend(), "batch_update")
+        docs = Document.objects.bulk_create(
+            [Document(checksum=f"{i:064x}", content="batched") for i in range(501)],
+        )
+        queue_index_updates(doc.pk for doc in docs)
+        drain_search_index()
+        lease.acquire.assert_called_once()
+        lease.reacquire.assert_called_once()
+        lease.release.assert_called_once()
+        assert write.call_count == 2
+        wake.assert_not_called()
+        assert set(get_backend().search_ids("batched", user=None)) == {
+            d.pk for d in docs
+        }
+        assert not PendingIndexUpdate.objects.exists()
+
+    def test_lease_loss_stops_before_next_batch(
+        self,
+        lease,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch("documents.search.queue._BATCH_SIZE", 1)
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        write = mocker.spy(get_backend(), "batch_update")
+        lease.reacquire.side_effect = LockNotOwnedError("expired")
+        queue_index_updates([1, 2])
+        drain_search_index()
+        write.assert_called_once()
+        assert PendingIndexUpdate.objects.count() == 1
+        assert 1 <= wake.call_args.kwargs["countdown"] <= 3
+
+    def test_long_drain_yields_and_schedules_remaining_work(
         self,
         mocker: MockerFixture,
     ) -> None:
-        """Verifies the task body propagates SearchIndexLockError so Celery's
-        autoretry_for can catch it (rather than the task swallowing the error
-        and silently succeeding)."""
-        doc = DocumentFactory()
+        mocker.patch("documents.search.queue._DRAIN_SECONDS", 0)
+        mocker.patch("documents.search.queue._BATCH_SIZE", 2)
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        queue_index_updates([1, 2, 3])
+        drain_search_index()
+        assert PendingIndexUpdate.objects.count() == 1
+        wake.assert_called_once_with(countdown=0, kwargs={"wake_token": ANY})
 
-        mock_batch = mocker.MagicMock()
-        mock_batch.__enter__ = mocker.MagicMock(
-            side_effect=SearchIndexLockError("exhausted"),
+    def test_conversion_errors_do_not_open_extra_writers_after_deadline(
+        self,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch("documents.search.queue._DRAIN_SECONDS", 0)
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        backend = get_backend()
+        write = mocker.spy(backend, "batch_update")
+        failed = DocumentFactory()
+        version = DocumentFactory(root_document=failed, version_index=1)
+        mocker.patch.object(
+            backend,
+            "_build_tantivy_doc",
+            side_effect=KeyError("bad field"),
         )
-        mock_batch.__exit__ = mocker.MagicMock(return_value=False)
+        queue_index_updates([failed.pk, version.pk])
+        with pytest.raises(DocumentConversionError):
+            drain_search_index()
+        write.assert_called_once()
+        assert (
+            PendingIndexUpdate.objects.filter(ready_at__gt=timezone.now()).count() == 2
+        )
+        wake.assert_not_called()
 
-        mock_backend = mocker.MagicMock()
-        mock_backend.batch_update.return_value = mock_batch
+    def test_frequent_edits_keep_the_original_queue_position(
+        self,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch("documents.search.queue._DRAIN_SECONDS", 0)
+        mocker.patch("documents.search.queue._BATCH_SIZE", 1)
+        mocker.patch.object(drain_search_index, "apply_async")
+        queue_index_updates([2])
+        PendingIndexUpdate.objects.filter(pk=2).update(
+            queued_at=timezone.now() - timedelta(minutes=1),
+            ready_at=timezone.now() + timedelta(minutes=1),
+        )
+        queue_index_updates([1])
+        queue_index_updates([2])
+        drain_search_index()
+        assert PendingIndexUpdate.objects.get().pk == 1
 
-        # get_backend is imported lazily inside the task: `from documents.search import get_backend`
-        mocker.patch("documents.search.get_backend", return_value=mock_backend)
+    def test_requeue_during_commit_drains_in_next_batch(
+        self,
+        django_capture_on_commit_callbacks,
+        mocker: MockerFixture,
+    ) -> None:
+        doc = DocumentFactory(title="before")
+        other = DocumentFactory(title="another")
+        wake = mocker.patch.object(drain_search_index, "apply_async")
+        with django_capture_on_commit_callbacks(execute=True):
+            queue_index_updates([doc.pk])
+        write = WriteBatch.add_or_update_ids
+        batches = []
 
-        with pytest.raises(SearchIndexLockError):
-            index_document(doc.pk)
+        def racing_write(batch, ids, **kwargs):
+            batches.append(set(ids))
+            write(batch, ids, **kwargs)
+            if len(batches) == 1:
+                with django_capture_on_commit_callbacks(execute=True):
+                    Document.objects.filter(pk=doc.pk).update(title="after")
+                    queue_index_updates([doc.pk])
+                    queue_index_updates([other.pk])
+
+        mocker.patch.object(
+            WriteBatch,
+            "add_or_update_ids",
+            autospec=True,
+            side_effect=racing_write,
+        )
+        drain_search_index(**wake.call_args.kwargs["kwargs"])
+        wake.assert_called_once_with(countdown=0, kwargs={"wake_token": ANY})
+        assert batches == [{doc.pk}, {doc.pk, other.pk}]
+        assert not PendingIndexUpdate.objects.exists()
+        assert get_backend().search_ids("after", user=None) == [doc.pk]
+
+    def test_failed_batch_retries_without_blocking_later_work(
+        self,
+        mocker: MockerFixture,
+    ) -> None:
+        doc = DocumentFactory(title="retryable")
+        queue_index_updates([doc.pk])
+        failure = mocker.patch.object(
+            get_backend(),
+            "_build_tantivy_doc",
+            side_effect=ValueError("failed"),
+        )
+        with pytest.raises(DocumentConversionError, match=f"document {doc.pk}"):
+            drain_search_index()
+        mocker.stop(failure)
+        other = DocumentFactory(title="unblocked")
+        queue_index_updates([other.pk])
+        drain_search_index()
+        assert get_backend().search_ids("unblocked", user=None) == [other.pk]
+        assert PendingIndexUpdate.objects.get().pk == doc.pk
+        PendingIndexUpdate.objects.update(
+            ready_at=timezone.now() - timedelta(seconds=1),
+        )
+        drain_search_index()
+        assert get_backend().search_ids("retryable", user=None) == [doc.pk]
+
+    @pytest.mark.parametrize("failure", [ValueError, KeyError, AttributeError])
+    def test_bad_document_does_not_block_other_ids_in_same_batch(
+        self,
+        mocker: MockerFixture,
+        failure: type[Exception],
+    ) -> None:
+        backend = get_backend()
+        docs = DocumentFactory.create_batch(4, title="survivor")
+        bad = docs[1]
+        build = backend._build_tantivy_doc
+
+        def reject_one(document, **kwargs):
+            if document.pk == bad.pk:
+                raise failure("bad document")
+            return build(document, **kwargs)
+
+        mocker.patch.object(backend, "_build_tantivy_doc", side_effect=reject_one)
+        queue_index_updates(d.pk for d in docs)
+        with pytest.raises(DocumentConversionError, match=f"document {bad.pk}") as exc:
+            drain_search_index()
+        assert isinstance(exc.value.__cause__, failure)
+        assert PendingIndexUpdate.objects.get().pk == bad.pk
+        assert set(backend.search_ids("survivor", user=None)) == {
+            d.pk for d in docs if d.pk != bad.pk
+        }
+
+    def test_writer_failure_does_not_split_or_defer_documents(
+        self,
+        mocker: MockerFixture,
+    ) -> None:
+        queue_index_updates([1, 2, 3])
+        write = mocker.patch.object(
+            WriteBatch,
+            "add_or_update_ids",
+            side_effect=RuntimeError("writer unavailable"),
+        )
+        with pytest.raises(RuntimeError, match="writer unavailable"):
+            drain_search_index()
+        write.assert_called_once()
+        assert (
+            PendingIndexUpdate.objects.filter(ready_at__lte=timezone.now()).count() == 3
+        )
+
+    def test_autocomplete_bounds_pending_ids_and_reloads_only_on_change(
+        self,
+        mocker: MockerFixture,
+    ) -> None:
+        backend = get_backend()
+        viewer = UserFactory()
+        doc = DocumentFactory(title="firstword", owner=None)
+        backend.add_or_update(doc)
+        reader = mocker.MagicMock(wraps=backend._index)
+        mocker.patch.object(backend, "_raw_index", reader)
+        assert backend.autocomplete("firstw", 10, viewer) == ["firstword"]
+        assert backend.autocomplete("firstwo", 10, viewer) == ["firstword"]
+        reader.reload.assert_called_once()
+        mocker.patch("documents.search._backend._MAX_PENDING_EXCLUSIONS", 1)
+        queue_index_updates([doc.pk + 1, doc.pk + 2])
+        assert backend.autocomplete("firstw", 10, viewer) == []
+        other = TantivyBackend(backend._path)
+        doc.title = "secondword"
+        other.add_or_update(doc)
+        PendingIndexUpdate.objects.all().delete()
+        assert backend.autocomplete("secondw", 10, viewer) == ["secondword"]
+        assert reader.reload.call_count == 2
+
+    def test_pending_permission_change_hides_autocomplete(self) -> None:
+        backend = get_backend()
+        viewer = UserFactory()
+        doc = DocumentFactory(title="confidentialword", owner=None)
+        backend.add_or_update(doc)
+        assert backend.autocomplete("confid", 10, viewer) == ["confidentialword"]
+        Document.objects.filter(pk=doc.pk).update(owner=UserFactory())
+        queue_index_updates([doc.pk])
+        assert backend.autocomplete("confid", 10, viewer) == []
+        drain_search_index()
+        assert backend.autocomplete("confid", 10, viewer) == []
