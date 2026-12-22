@@ -19,14 +19,14 @@ directly, explain what changed and share how you checked it.
 
 These changes are relative to the [upstream v3.6.3 code this fork builds on](https://github.com/paperless-ngx/paperless-ngx/tree/37537671a24f47a4aba01801cea4b786d9a6337d).
 
-| Area | What changes |
-| --- | --- |
-| Tags | The web app loads document counts on demand. API clients can [skip counts or fetch them separately](docs/api.md#tag-document-counts). |
-| Document lists and search | Requests such as `GET /api/documents/?fields=id` skip database queries for unrequested tags, notes, custom fields and versions. |
-| Background jobs | The scheduler skips mail, workflow, classifier and AI jobs when there's no work configured. Tantivy handles index merging without a separate scheduled job. |
-| PDFs | PDFium replaces Poppler for embedded text extraction and rendering. See the [PDF benchmarks](docs/development.md#benchmarking-pdf-processing). |
-| Packaging | The Docker image deduplicates frontend files. Source installations require Python 3.14, matching the image. |
-| Metadata | [Merge duplicate tags, correspondents and document types](docs/usage.md#merging-duplicates) and keep old names and IDs as [synonyms](docs/usage.md#managing-synonyms). |
+| Area                      | What changes                                                                                                                                                           |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tags                      | The web app loads document counts on demand. API clients can [skip counts or fetch them separately](docs/api.md#tag-document-counts).                                  |
+| Document lists and search | Requests such as `GET /api/documents/?fields=id` skip database queries for unrequested tags, notes, custom fields and versions.                                        |
+| Background jobs           | The scheduler skips mail, workflow, classifier and AI jobs when there's no work configured. Tantivy handles index merging without a separate scheduled job.            |
+| PDFs                      | PDFium replaces Poppler for embedded text extraction and rendering. See the [PDF benchmarks](docs/development.md#benchmarking-pdf-processing).                         |
+| Packaging                 | The Docker image deduplicates frontend files. Source installations require Python 3.14, matching the image.                                                            |
+| Metadata                  | [Merge duplicate tags, correspondents and document types](docs/usage.md#merging-duplicates) and keep old names and IDs as [synonyms](docs/usage.md#managing-synonyms). |
 
 ## Run this fork
 
