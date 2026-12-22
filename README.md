@@ -12,7 +12,7 @@ Performance is the priority. Small fixes add up when a query runs for every
 document in a list or a background job wakes up regularly with nothing to do.
 
 This fork also takes a lighter approach to contributions than upstream.
-**Small fixes don't need a prior issue or discussion.** Open a pull request
+**Improvements don't need a prior issue or discussion.** Open a pull request
 directly, explain what changed and share how you checked it.
 
 ## What this fork adds

@@ -8,7 +8,7 @@ title: Home
 
 **[troynt/paperless-ngx](https://github.com/troynt/paperless-ngx)** is an independent fork of
 [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx), a self-hosted document archive.
-This fork focuses on performance and welcomes small fixes without a prior discussion.
+This fork focuses on performance and welcomes improvements without a prior issue or discussion.
 See [why we forked](https://github.com/troynt/paperless-ngx#why-fork) and
 [what this fork adds](https://github.com/troynt/paperless-ngx#what-this-fork-adds).
 

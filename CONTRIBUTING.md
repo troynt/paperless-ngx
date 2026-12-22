@@ -1,7 +1,7 @@
 # Contributing to troynt/paperless-ngx
 
-Open a pull request against **`main`**. Small fixes and focused performance
-improvements don't need a prior issue or discussion. `dev` mirrors upstream.
+Open a pull request against **`main`**. Improvements don't need a prior issue
+or discussion. `dev` mirrors upstream.
 
 ## What to include
 
