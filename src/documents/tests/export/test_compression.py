@@ -1,4 +1,3 @@
-import sys
 import zipfile
 
 import pytest
@@ -8,24 +7,6 @@ from documents.export import compression
 
 
 class TestCompressionMethods:
-    def test_choices_always_include_zstd(self) -> None:
-        """
-        GIVEN:
-            - The compression policy module's CLI choices list
-        WHEN:
-            - Read on any runtime
-        THEN:
-            - zstd is always present; availability is checked separately so
-              argparse never hides it based on the current Python version
-        """
-        assert compression.COMPRESSION_CHOICES == (
-            "stored",
-            "deflated",
-            "bzip2",
-            "lzma",
-            "zstd",
-        )
-
     @pytest.mark.parametrize(
         ("name", "constant"),
         [
@@ -33,6 +14,7 @@ class TestCompressionMethods:
             ("deflated", zipfile.ZIP_DEFLATED),
             ("bzip2", zipfile.ZIP_BZIP2),
             ("lzma", zipfile.ZIP_LZMA),
+            ("zstd", zipfile.ZIP_ZSTANDARD),
         ],
     )
     def test_method_maps_to_zipfile_constant(self, name: str, constant: int) -> None:
@@ -58,21 +40,11 @@ class TestCompressionMethods:
         assert compression.compression_available("stored")
         assert compression.compression_available("deflated")
 
-    def test_zstd_availability_tracks_runtime(self) -> None:
-        """
-        GIVEN:
-            - The zstd compression method
-        WHEN:
-            - Checked with compression_available() on this runtime
-        THEN:
-            - Availability matches whether Python is 3.14+
-        """
-        expected: bool = sys.version_info >= (3, 14)
-        assert compression.compression_available("zstd") == expected
-
+    @pytest.mark.parametrize("method", ["bzip2", "lzma", "zstd"])
     def test_unimportable_module_reports_unavailable(
         self,
         mocker: pytest_mock.MockerFixture,
+        method: str,
     ) -> None:
         """
         GIVEN:
@@ -87,7 +59,7 @@ class TestCompressionMethods:
             "documents.export.compression.importlib.import_module",
             side_effect=ImportError,
         )
-        assert not compression.compression_available("bzip2")
+        assert not compression.compression_available(method)
 
 
 class TestLevelError:
@@ -159,29 +131,17 @@ class TestLevelError:
 
 
 class TestCompressTypeReadable:
-    @pytest.mark.parametrize("ct", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
-    def test_stored_and_deflated_always_readable(self, ct: int) -> None:
+    @pytest.mark.parametrize("ct", compression.COMPRESSION_METHODS.values())
+    def test_supported_compression_is_readable(self, ct: int) -> None:
         """
         GIVEN:
-            - A stored or deflated compress_type id
+            - A supported ZIP compression method
         WHEN:
             - Checked with compress_type_readable()
         THEN:
-            - It is always readable
+            - The importer accepts the method
         """
         assert compression.compress_type_readable(ct)
-
-    def test_zstd_compress_type_readability_tracks_runtime(self) -> None:
-        """
-        GIVEN:
-            - The zstd compress_type id (93, ZIP_ZSTANDARD)
-        WHEN:
-            - Checked with compress_type_readable() on this runtime
-        THEN:
-            - Readability matches whether Python is 3.14+
-        """
-        expected: bool = sys.version_info >= (3, 14)
-        assert compression.compress_type_readable(93) == expected
 
     def test_unknown_compress_type_is_unreadable(self) -> None:
         """

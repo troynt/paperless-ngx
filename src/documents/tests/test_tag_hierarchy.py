@@ -22,6 +22,49 @@ from paperless_testing.permissions import grant_object
 
 
 class TestTagHierarchyPermissions(APITestCase):
+    def test_deferred_counts_match_nested_list_and_respect_visibility(self) -> None:
+        user = UserFactory()
+        owner = UserFactory()
+        grant_global(user, "view_tag", "view_document")
+        self.client.force_authenticate(user=user)
+        parent = TagFactory()
+        child = TagFactory(tn_parent=parent, owner=owner)
+        grant_object(user, child, "view_tag")
+        private = TagFactory(owner=owner)
+        other = TagFactory()
+        DocumentFactory(owner=user).tags.add(child)
+        DocumentFactory(owner=owner).tags.add(child)
+        trashed = DocumentFactory(owner=user)
+        trashed.tags.add(child)
+        trashed.delete()
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(
+                "/api/tags/",
+                {"is_root": "true", "include_document_count": "false"},
+            )
+        assert response.status_code == 200
+        assert not any(
+            Document.tags.through._meta.db_table in query["sql"] for query in queries
+        )
+        assert response.data["display_count"] == 3
+        root = next(t for t in response.data["results"] if t["id"] == parent.pk)
+        assert "document_count" not in root
+        assert "document_count" not in root["children"][0]
+
+        response = self.client.get(
+            "/api/tags/document_counts/",
+            {"id__in": f"{parent.pk},{child.pk},{private.pk}"},
+        )
+        assert response.status_code == 200
+        assert response.json() == {str(parent.pk): 0, str(child.pk): 1}
+        response = self.client.get("/api/tags/document_counts/", {"page_size": 1})
+        assert response.json() == {
+            str(parent.pk): 0,
+            str(child.pk): 1,
+            str(other.pk): 0,
+        }
+
     def test_nested_permissions_are_batched_across_parents(self) -> None:
         requester = UserFactory()
         owner = UserFactory()
@@ -372,15 +415,18 @@ class TestTagHierarchy(DirectoriesMixin, APITestCase):
         self.document.tags.add(self.child)
         sibling = TagFactory(tn_parent=self.parent)
 
-        response = self.client.get(
-            "/api/tags/",
-            {"ordering": "-document_count,name"},
-        )
+        for params in ({}, {"include_document_count": "false"}):
+            response = self.client.get(
+                "/api/tags/",
+                {"ordering": "-document_count,name", **params},
+            )
 
-        assert response.status_code == 200
-        assert response.data["results"][0]["id"] == self.child.pk
-        parent = next(t for t in response.data["results"] if t["id"] == self.parent.pk)
-        assert [t["id"] for t in parent["children"]] == [self.child.pk, sibling.pk]
+            assert response.status_code == 200
+            results = response.data["results"]
+            assert results[0]["id"] == self.child.pk
+            assert results[0]["document_count"] == 1
+            parent = next(t for t in results if t["id"] == self.parent.pk)
+            assert [t["id"] for t in parent["children"]] == [self.child.pk, sibling.pk]
 
     def test_cannot_set_parent_to_self(self) -> None:
         tag = Tag.objects.create(name="Selfie")

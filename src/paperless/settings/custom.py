@@ -115,17 +115,6 @@ def parse_beat_schedule() -> dict:
             },
         },
         {
-            "name": "Optimize the index",
-            "env_key": "PAPERLESS_INDEX_TASK_CRON",
-            # Default daily at midnight
-            "env_default": "0 0 * * *",
-            "task": "documents.tasks.index_optimize",
-            "options": {
-                # 1 hour before default schedule sends again
-                "expires": 23.0 * 60.0 * 60.0,
-            },
-        },
-        {
             "name": "Perform sanity check",
             "env_key": "PAPERLESS_SANITY_TASK_CRON",
             # Default Sunday at 00:30

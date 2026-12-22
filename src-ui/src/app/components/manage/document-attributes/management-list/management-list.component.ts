@@ -72,7 +72,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   protected service: AbstractNameFilterService<T>
   private readonly modalService: NgbModal = inject(NgbModal)
   protected editDialogComponent: any
-  private readonly toastService: ToastService = inject(ToastService)
+  protected readonly toastService: ToastService = inject(ToastService)
   private readonly documentListViewService: DocumentListViewService = inject(
     DocumentListViewService
   )
@@ -180,7 +180,10 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     return this.unfilteredData().find((d) => d?.id == object?.id) || object
   }
 
-  reloadData(extraParams: { [key: string]: any } = null) {
+  reloadData(
+    extraParams: { [key: string]: any } = null,
+    listOptions?: Record<string, boolean>
+  ) {
     this.loading.set(true)
     this.currentExtraParams = extraParams
     this.clearSelection()
@@ -192,7 +195,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
         this.sortReverse(),
         this._nameFilter,
         true,
-        extraParams
+        listOptions ? { ...extraParams, ...listOptions } : extraParams
       )
       .pipe(
         takeUntil(this.unsubscribeNotifier),

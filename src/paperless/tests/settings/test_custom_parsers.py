@@ -190,7 +190,6 @@ def make_expected_schedule(
 
     mail_expire = 9.0 * 60.0
     classifier_expire = 59.0 * 60.0
-    index_expire = 23.0 * 60.0 * 60.0
     sanity_expire = ((7.0 * 24.0) - 1.0) * 60.0 * 60.0
     empty_trash_expire = 23.0 * 60.0 * 60.0
     workflow_expire = 59.0 * 60.0
@@ -212,14 +211,6 @@ def make_expected_schedule(
             "schedule": crontab(minute="5", hour="*/1"),
             "options": {
                 "expires": classifier_expire,
-                "headers": {"trigger_source": "scheduled"},
-            },
-        },
-        "Optimize the index": {
-            "task": "documents.tasks.index_optimize",
-            "schedule": crontab(minute=0, hour=0),
-            "options": {
-                "expires": index_expire,
                 "headers": {"trigger_source": "scheduled"},
             },
         },
@@ -307,16 +298,20 @@ class TestParseBeatSchedule:
                 id="email-changed",
             ),
             pytest.param(
-                {"PAPERLESS_INDEX_TASK_CRON": "disable"},
-                make_expected_schedule(disabled={"Optimize the index"}),
-                id="index-disabled",
+                {"PAPERLESS_INDEX_TASK_CRON": "0 0 * * *"},
+                make_expected_schedule(),
+                id="obsolete-index-schedule-ignored",
+            ),
+            pytest.param(
+                {"PAPERLESS_EMAIL_TASK_CRON": "disable"},
+                make_expected_schedule(disabled={"Check all e-mail accounts"}),
+                id="email-disabled",
             ),
             pytest.param(
                 {
                     "PAPERLESS_EMAIL_TASK_CRON": "disable",
                     "PAPERLESS_TRAIN_TASK_CRON": "disable",
                     "PAPERLESS_SANITY_TASK_CRON": "disable",
-                    "PAPERLESS_INDEX_TASK_CRON": "disable",
                     "PAPERLESS_EMPTY_TRASH_TASK_CRON": "disable",
                     "PAPERLESS_WORKFLOW_SCHEDULED_TASK_CRON": "disable",
                     "PAPERLESS_LLM_INDEX_TASK_CRON": "disable",

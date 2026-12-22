@@ -150,17 +150,19 @@ def remove_document_from_index(self, doc_id: int) -> None:
         batch.remove(doc_id)
 
 
+def has_automatic_matching_items() -> bool:
+    return any(
+        model.objects.filter(matching_algorithm=Tag.MATCH_AUTO).exists()
+        for model in (Tag, DocumentType, Correspondent, StoragePath)
+    )
+
+
 @shared_task
 def train_classifier(
     *,
     status_callback: Callable[[str], None] | None = None,
 ) -> str:
-    if (
-        not Tag.objects.filter(matching_algorithm=Tag.MATCH_AUTO).exists()
-        and not DocumentType.objects.filter(matching_algorithm=Tag.MATCH_AUTO).exists()
-        and not Correspondent.objects.filter(matching_algorithm=Tag.MATCH_AUTO).exists()
-        and not StoragePath.objects.filter(matching_algorithm=Tag.MATCH_AUTO).exists()
-    ):
+    if not has_automatic_matching_items():
         result = "No automatic matching items, not training"
         logger.info(result)
         # Special case, items were once auto and trained, so remove the model

@@ -27,7 +27,7 @@
       }
     </div>
   </div>
-  @if (!hideCount) {
+  @if (!hideCount && currentCount !== undefined && currentCount !== null) {
     <div class="badge bg-light text-dark rounded-pill ms-auto me-1">{{currentCount}}</div>
   }
 </button>

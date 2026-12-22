@@ -29,7 +29,7 @@ If you want to implement something big:
 
 ## Python
 
-Paperless-ngx currently supports Python 3.11, 3.12, 3.13, and 3.14. As a policy, we aim to support at least the three most recent Python versions, and drop support for versions as they reach end-of-life. Older versions may be supported if dependencies permit, but this is not guaranteed.
+This fork supports only Python 3.14, matching the [Docker image](Dockerfile).
 
 We format Python code with [ruff](https://docs.astral.sh/ruff/formatter/).
 

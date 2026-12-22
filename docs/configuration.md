@@ -1281,8 +1281,9 @@ For valid values, refer to the list of supported languages and locales in the [d
 
 #### [`PAPERLESS_EMAIL_TASK_CRON=<cron expression>`](#PAPERLESS_EMAIL_TASK_CRON) {#PAPERLESS_EMAIL_TASK_CRON}
 
-: Configures the scheduled email fetching frequency. The value
-should be a valid crontab(5) expression describing when to run.
+: Configures the scheduled email fetching frequency. Paperless queues a fetch
+only if at least one mail rule is enabled. Changes to rules take effect at
+the next scheduled check without restarting the scheduler.
 
 : If set to the string "disable", no emails will be fetched automatically.
 
@@ -1290,8 +1291,9 @@ should be a valid crontab(5) expression describing when to run.
 
 #### [`PAPERLESS_TRAIN_TASK_CRON=<cron expression>`](#PAPERLESS_TRAIN_TASK_CRON) {#PAPERLESS_TRAIN_TASK_CRON}
 
-: Configures the scheduled automatic classifier training frequency. The value
-should be a valid crontab(5) expression describing when to run.
+: Configures the scheduled automatic classifier training frequency. Paperless
+queues training only when at least one item uses automatic matching or an
+obsolete classifier model needs to be removed.
 
 : If set to the string "disable", the classifier will not be trained automatically.
 
@@ -1299,12 +1301,9 @@ should be a valid crontab(5) expression describing when to run.
 
 #### [`PAPERLESS_INDEX_TASK_CRON=<cron expression>`](#PAPERLESS_INDEX_TASK_CRON) {#PAPERLESS_INDEX_TASK_CRON}
 
-: Configures the scheduled search index update frequency. The value
-should be a valid crontab(5) expression describing when to run.
-
-: If set to the string "disable", the search index will not be automatically updated.
-
-    Defaults to `0 0 * * *` or daily at midnight.
+: This setting no longer has any effect and can be removed. Tantivy merges
+index segments automatically, so Paperless no longer schedules a separate
+optimization task.
 
 #### [`PAPERLESS_SEARCH_LANGUAGE=<language>`](#PAPERLESS_SEARCH_LANGUAGE) {#PAPERLESS_SEARCH_LANGUAGE}
 
@@ -1345,8 +1344,8 @@ valid crontab(5) expression describing when to run.
 
 #### [`PAPERLESS_WORKFLOW_SCHEDULED_TASK_CRON=<cron expression>`](#PAPERLESS_WORKFLOW_SCHEDULED_TASK_CRON) {#PAPERLESS_WORKFLOW_SCHEDULED_TASK_CRON}
 
-: Configures the scheduled workflow check frequency. The value should be a
-valid crontab(5) expression describing when to run.
+: Configures the scheduled workflow check frequency. Paperless queues a check
+only if an enabled workflow has a scheduled trigger.
 
 : If set to the string "disable", scheduled workflows will not run.
 
@@ -2291,7 +2290,7 @@ models refuse tool calls on the chat completions API unless reasoning is off:
 
 #### [`PAPERLESS_LLM_INDEX_TASK_CRON=<cron expression>`](#PAPERLESS_LLM_INDEX_TASK_CRON) {#PAPERLESS_LLM_INDEX_TASK_CRON}
 
-: Configures the schedule to update the AI embeddings of text content and metadata for all documents. Only performed if
-AI is enabled and the LLM embedding backend is set.
+: Configures the schedule to update the AI embeddings of text content and metadata for all documents.
+Paperless queues the update only if AI is enabled and the LLM embedding backend is set.
 
     Defaults to `10 2 * * *`, once per day.

@@ -638,7 +638,7 @@ class TagViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[Tag]):
     def get_queryset(self):
         # The permission check also calls get_queryset(). Defer the expensive
         # count annotation until list() knows whether it needs it for ordering.
-        if getattr(self, "action", None) == "list":
+        if getattr(self, "action", None) in ("list", "document_counts"):
             return self.queryset.all()
         return super().get_queryset()
 
@@ -663,7 +663,46 @@ class TagViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[Tag]):
             return self._page_tag_ids
         return super().get_permission_object_ids(queryset)
 
+    def _document_counts(self, tag_ids):
+        return get_document_counts_by_ids(
+            self.document_count_through,
+            self._get_document_count_source_field(),
+            tag_ids,
+            permitted_document_ids(self.request.user),
+        )
+
+    @extend_schema(
+        responses={
+            200: {"type": "object", "additionalProperties": {"type": "integer"}},
+        },
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        pagination_class=None,
+        filter_backends=(DjangoFilterBackend, PermittedObjectsFilter),
+    )
+    def document_counts(self, request):
+        """Return document counts keyed by visible tag ID, without pagination."""
+        tags = self.filter_queryset(self.get_queryset())
+        tag_ids = list(tags.order_by().values_list("pk", flat=True))
+        counts = self._document_counts(tag_ids)
+        return Response({str(pk): counts.get(pk, 0) for pk in tag_ids})
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="include_document_count",
+                type=OpenApiTypes.BOOL,
+                default=True,
+                description="Omit counts when false, unless ordering by document_count.",
+            ),
+        ],
+    )
     def list(self, request, *args, **kwargs):
+        include_counts = serializers.BooleanField().run_validation(
+            request.query_params.get("include_document_count", True),
+        )
         base = self.get_queryset()
         ordering = OrderingFilter().get_ordering(request, base, self) or ()
         order_by_count = any(
@@ -686,13 +725,8 @@ class TagViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[Tag]):
         if descendants:
             children = list(visible.filter(tn_parent_id__in=page_ids | descendants))
         self._page_tag_ids = page_ids | {tag.pk for tag in children}
-        if not order_by_count:
-            counts = get_document_counts_by_ids(
-                self.document_count_through,
-                self._get_document_count_source_field(),
-                self._page_tag_ids,
-                permitted_document_ids(request.user),
-            )
+        if include_counts and not order_by_count:
+            counts = self._document_counts(self._page_tag_ids)
             tags = itertools.chain(page, children) if descendants else page
             for tag in tags:
                 tag.document_count = counts.get(tag.pk, 0)
