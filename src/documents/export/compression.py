@@ -1,30 +1,14 @@
-from __future__ import annotations
-
 import importlib
 import zipfile
 
-# ZIP_ZSTANDARD exists only on Python 3.14+ (PEP 784). None elsewhere.
-ZSTD: int | None = getattr(zipfile, "ZIP_ZSTANDARD", None)
-
-# CLI choices are fixed across runtimes so argparse never hides zstd; runtime
-# availability is enforced separately in compression_available().
-COMPRESSION_CHOICES: tuple[str, ...] = (
-    "stored",
-    "deflated",
-    "bzip2",
-    "lzma",
-    "zstd",
-)
-
-# Method name -> zipfile compression constant (zstd only when supported).
 COMPRESSION_METHODS: dict[str, int] = {
     "stored": zipfile.ZIP_STORED,
     "deflated": zipfile.ZIP_DEFLATED,
     "bzip2": zipfile.ZIP_BZIP2,
     "lzma": zipfile.ZIP_LZMA,
+    "zstd": zipfile.ZIP_ZSTANDARD,
 }
-if ZSTD is not None:
-    COMPRESSION_METHODS["zstd"] = ZSTD
+_COMPRESS_TYPE_TO_METHOD = {value: name for name, value in COMPRESSION_METHODS.items()}
 
 # Inclusive (min, max) level bounds per method; None => level not applicable.
 # Verified on CPython 3.14.3.
@@ -43,15 +27,6 @@ LEVEL_BOUNDS: dict[str, tuple[int, int] | None] = {
     "zstd": (-22, 22),
 }
 
-# zipfile compress_type id -> method name.
-_COMPRESS_TYPE_TO_METHOD: dict[int, str] = {
-    zipfile.ZIP_STORED: "stored",
-    zipfile.ZIP_DEFLATED: "deflated",
-    zipfile.ZIP_BZIP2: "bzip2",
-    zipfile.ZIP_LZMA: "lzma",
-    93: "zstd",
-}
-
 
 def compression_available(method: str) -> bool:
     """Whether the running interpreter can actually use the given method."""
@@ -63,8 +38,8 @@ def compression_available(method: str) -> bool:
     if method == "lzma":
         return _module_importable("lzma")
     if method == "zstd":
-        return ZSTD is not None and _module_importable("compression.zstd")
-    return False  # pragma: no cover -- method is always one of COMPRESSION_CHOICES
+        return _module_importable("compression.zstd")
+    return False  # pragma: no cover -- method is always one of COMPRESSION_METHODS
 
 
 def _module_importable(name: str) -> bool:

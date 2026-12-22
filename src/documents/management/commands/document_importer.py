@@ -487,13 +487,9 @@ class Command(CryptMixin, PaperlessCommand):
                     }
                     if unsupported:
                         names = sorted(unreadable_method_names(unsupported))
-                        message = (
-                            f"This archive uses compression this Python version cannot "
-                            f"read ({', '.join(names)})."
+                        raise CommandError(
+                            f"This archive uses unsupported compression ({', '.join(names)}).",
                         )
-                        if "zstd" in names:
-                            message += " zstd archives require Python 3.14+."
-                        raise CommandError(message)
                     zf.extractall(tmp_dir)
                 self.source = Path(tmp_dir)
             self._run_import()

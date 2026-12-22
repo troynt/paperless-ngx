@@ -31,9 +31,7 @@ if TYPE_CHECKING:
 if settings.AUDIT_LOG_ENABLED:
     from auditlog.models import LogEntry
 
-from documents.export.compression import COMPRESSION_CHOICES
 from documents.export.compression import COMPRESSION_METHODS
-from documents.export.compression import ZSTD
 from documents.export.compression import compression_available
 from documents.export.compression import level_error
 from documents.export.sinks import DirectoryExportSink
@@ -213,12 +211,11 @@ class Command(CryptMixin, PaperlessCommand):
 
         parser.add_argument(
             "--zip-compression",
-            choices=COMPRESSION_CHOICES,
+            choices=tuple(COMPRESSION_METHODS),
             default=None,
             help=(
                 "Compression method for the export zip (requires --zip). "
-                "Default: deflated. 'zstd' requires Python 3.14+ on both the "
-                "exporting and importing machine."
+                "Default: deflated."
             ),
         )
 
@@ -301,10 +298,6 @@ class Command(CryptMixin, PaperlessCommand):
         compression_method = zip_compression or "deflated"
         if self.zip_export:
             if not compression_available(compression_method):
-                if compression_method == "zstd" and ZSTD is None:
-                    raise CommandError(
-                        "zstd compression requires Python 3.14 or newer",
-                    )
                 raise CommandError(
                     f"Compression method '{compression_method}' is not "
                     f"available on this Python runtime",
