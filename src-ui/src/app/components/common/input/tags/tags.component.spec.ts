@@ -184,6 +184,9 @@ describe('TagsComponent', () => {
 
     expect(component.searchFn('finance 26', child)).toBeTruthy()
     expect(component.searchFn('finance receipt', child)).toBeFalsy()
+    expect(
+      component.searchFn('invoice', { ...child, synonyms: ['Invoices'] })
+    ).toBe(true)
   })
 
   it('should emit filtered documents', () => {

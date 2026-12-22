@@ -101,6 +101,7 @@ import heart from 'bootstrap-icons/icons/heart.svg'
 import house from 'bootstrap-icons/icons/house.svg'
 import inbox from 'bootstrap-icons/icons/inbox.svg'
 import infoCircle from 'bootstrap-icons/icons/info-circle.svg'
+import intersect from 'bootstrap-icons/icons/intersect.svg'
 import journalBookmarkFill from 'bootstrap-icons/icons/journal-bookmark-fill.svg'
 import journals from 'bootstrap-icons/icons/journals.svg'
 import keyboard from 'bootstrap-icons/icons/keyboard.svg'
@@ -269,6 +270,7 @@ export const icons: Record<string, string> = {
   house,
   inbox,
   infoCircle,
+  intersect,
   journalBookmarkFill,
   journals,
   keyboard,

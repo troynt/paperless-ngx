@@ -1614,7 +1614,7 @@ class TestMail(
             self.mailMocker.messageBuilder,
         )
 
-        with mock.patch("paperless_mail.mail.Correspondent.objects.get_or_create") as m:
+        with mock.patch("paperless_mail.mail.Correspondent.get_or_create_by_name") as m:
             m.side_effect = DatabaseError()
 
             self.mail_account_handler.handle_mail_account(account)

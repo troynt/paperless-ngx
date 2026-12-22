@@ -28,9 +28,9 @@ import { ToastService } from 'src/app/services/toast.service'
 import { getTagAncestors, partitionTags } from 'src/app/utils/tag-display'
 import { matchesSearchText } from 'src/app/utils/text-search'
 import { ConfirmDialogComponent } from '../../confirm-dialog/confirm-dialog.component'
-import { HiddenTagsBadgeComponent } from '../../hidden-tags-badge/hidden-tags-badge.component'
 import { EditDialogMode } from '../../edit-dialog/edit-dialog.component'
 import { TagEditDialogComponent } from '../../edit-dialog/tag-edit-dialog/tag-edit-dialog.component'
+import { HiddenTagsBadgeComponent } from '../../hidden-tags-badge/hidden-tags-badge.component'
 import { TagComponent } from '../../tag/tag.component'
 
 @Component({
@@ -137,7 +137,11 @@ export class TagsComponent implements OnInit, ControlValueAccessor {
 
   public searchFn = (term: string, tag: Tag): boolean =>
     matchesSearchText(
-      [this.getParentChain(tag?.id).map((parent) => parent.name), tag?.name]
+      [
+        this.getParentChain(tag?.id).map((parent) => parent.name),
+        tag?.name,
+        tag?.synonyms,
+      ]
         .flat()
         .join(' '),
       term

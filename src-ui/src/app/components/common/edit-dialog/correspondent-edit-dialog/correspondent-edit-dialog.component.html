@@ -17,12 +17,15 @@
     }
 
     <div *pngxIfOwner="object">
+      @if (object?.id) {
+        <pngx-synonyms [item]="object" [service]="service" [permissionType]="PermissionType.Correspondent" [error]="error?.synonym_changes"></pngx-synonyms>
+      }
       <pngx-permissions-form [users]="users" accordion="true" formControlName="permissions_form"></pngx-permissions-form>
     </div>
 
   </div>
   <div class="modal-footer">
     <button type="button" class="btn btn-outline-secondary" (click)="cancel()" i18n [disabled]="networkActive">Cancel</button>
-    <button type="submit" class="btn btn-primary" i18n [disabled]="networkActive">Save</button>
+    <button type="submit" class="btn btn-primary" i18n [disabled]="networkActive || objectForm.get('synonym_changes')?.invalid">Save</button>
   </div>
 </form>

@@ -105,7 +105,8 @@ export class SelectComponent extends AbstractInputComponent<number | string> {
   iconField: string
 
   public searchFn = (term: string, item: any): boolean =>
-    matchesSearchText(item?.[this.bindLabel], term)
+    matchesSearchText(item?.[this.bindLabel], term) ||
+    !!item?.synonyms?.some((name: string) => matchesSearchText(name, term))
 
   @Input()
   showFilter: boolean = false

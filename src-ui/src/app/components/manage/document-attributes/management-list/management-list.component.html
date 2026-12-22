@@ -91,6 +91,9 @@
         <div class="indicator"></div>
       }
       <button class="btn btn-link ms-0 ps-0 text-start" style="user-select: text;" [disabled]="!userCanEdit(object)" (click)="userCanEdit(object) ? openEditDialog(object) : null; $event.stopPropagation()">{{ object.name }}</button>
+      @if (object.synonyms?.length) {
+        <div class="small text-muted text-break" i18n>Synonyms: {{ object.synonyms.join(', ') }}</div>
+      }
     </td>
     <td class="d-none d-sm-table-cell">{{ getMatching(object) }}</td>
     <td>{{ getDocumentCount(object) ?? '—' }}</td>

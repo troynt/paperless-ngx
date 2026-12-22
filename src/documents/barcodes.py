@@ -367,7 +367,7 @@ class BarcodePlugin(ConsumeTaskPlugin):
                             break
 
                     if tag_str:
-                        tag, _ = Tag.objects.get_or_create(
+                        tag, _ = Tag.get_or_create_by_name(
                             name__iexact=tag_str,
                             defaults={"name": tag_str},
                         )

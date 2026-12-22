@@ -111,6 +111,36 @@ and more. These areas allow you to view, add, edit, delete and manage permission
 for these objects. You can also manage saved views, mail accounts, mail rules,
 workflows, [OCR templates](#ocr-templates) and more from the management sections.
 
+#### Merging duplicates
+
+In **Tags**, **Correspondents**, or **Document types**, select the duplicates
+and click **Merge**. Choose the item to keep from the selection or search for
+another one, even on a different page. Review the names before confirming.
+The merge updates existing documents (including those in the trash), saved
+view filters, workflows and mail rules. Only the chosen item's matching rules,
+permissions and other settings remain active.
+
+**Keep old names and IDs as synonyms** is on by default. For example, after
+merging "Utility bill" into "Utilities", searching for "Utility bill" in a
+document's tag picker finds "Utilities". Imports using the old name and API
+assignments using the old ID also use "Utilities". Clear the checkbox to
+delete the duplicates instead. Merges cannot be undone.
+
+Items must have the same owner, and you need permission to change the affected
+documents and rules. Move any children of a tag you are merging away first.
+
+#### Managing synonyms
+
+Open **Edit** on an existing tag, correspondent, or document type. In
+**Synonyms**, choose **Add synonym** or edit an existing name directly.
+Use the menu beside a synonym to **Reassign** it to another item with the
+same owner, **Make independent** to turn it into a separate item with matching
+disabled, or **Remove** to retire both the name and ID.
+
+Click **Save** to apply the changes together. Renaming, reassigning, or making
+a synonym independent preserves its ID. These changes affect future assignments
+only; documents already assigned to the original item stay there.
+
 ### Nested Tags
 
 Paperless-ngx v2.19 introduces support for nested tags, allowing you to create a

@@ -18,12 +18,14 @@ import { ColorComponent } from '../../input/color/color.component'
 import { PermissionsFormComponent } from '../../input/permissions/permissions-form/permissions-form.component'
 import { SelectComponent } from '../../input/select/select.component'
 import { TextComponent } from '../../input/text/text.component'
+import { SynonymsComponent } from '../synonyms.component'
 
 @Component({
   selector: 'pngx-tag-edit-dialog',
   templateUrl: './tag-edit-dialog.component.html',
   styleUrls: ['./tag-edit-dialog.component.scss'],
   imports: [
+    SynonymsComponent,
     SelectComponent,
     CheckComponent,
     ColorComponent,

@@ -854,12 +854,12 @@ class ConsumerPlugin(
         local_added = timezone.localtime(timezone.now())
 
         correspondent_name = (
-            Correspondent.objects.get(pk=self.metadata.correspondent_id).name
+            Correspondent.resolve(self.metadata.correspondent_id).name
             if self.metadata.correspondent_id is not None
             else None
         )
         doc_type_name = (
-            DocumentType.objects.get(pk=self.metadata.document_type_id).name
+            DocumentType.resolve(self.metadata.document_type_id).name
             if self.metadata.document_type_id is not None
             else None
         )
@@ -957,18 +957,18 @@ class ConsumerPlugin(
 
     def apply_overrides(self, document: Document) -> None:
         if self.metadata.correspondent_id:
-            document.correspondent = Correspondent.objects.get(
-                pk=self.metadata.correspondent_id,
+            document.correspondent = Correspondent.resolve(
+                self.metadata.correspondent_id,
             )
 
         if self.metadata.document_type_id:
-            document.document_type = DocumentType.objects.get(
-                pk=self.metadata.document_type_id,
+            document.document_type = DocumentType.resolve(
+                self.metadata.document_type_id,
             )
 
         if self.metadata.tag_ids:
             for tag_id in self.metadata.tag_ids:
-                document.add_nested_tags([Tag.objects.get(pk=tag_id)])
+                document.add_nested_tags([Tag.resolve(tag_id)])
 
         if self.metadata.storage_path_id:
             document.storage_path = StoragePath.objects.get(

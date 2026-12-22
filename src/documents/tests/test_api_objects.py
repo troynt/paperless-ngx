@@ -17,9 +17,15 @@ from documents.models import CustomField
 from documents.models import CustomFieldInstance
 from documents.models import Document
 from documents.models import DocumentType
+from documents.models import SavedViewFilterRule
 from documents.models import StoragePath
 from documents.models import Tag
+from documents.models import WorkflowAction
+from documents.models import WorkflowTrigger
+from documents.serialisers import PostDocumentSerializer
 from paperless_testing.dirs import DirectoriesMixin
+from paperless_testing.factories import DocumentFactory
+from paperless_testing.factories import SavedViewFactory
 from paperless_testing.factories import UserFactory
 from paperless_testing.permissions import grant_global
 from paperless_testing.permissions import grant_object
@@ -42,6 +48,189 @@ class TestApiObjects(DirectoriesMixin, APITestCase):
         self.dt2 = DocumentType.objects.create(name="dt2")
         self.sp1 = StoragePath.objects.create(name="sp1", path="Something/{title}")
         self.sp2 = StoragePath.objects.create(name="sp2", path="Something2/{title}")
+
+    @mock.patch("documents.metadata_merge.bulk_update_documents.apply_async")
+    def test_merge_tags_and_assign_synonyms(self, update) -> None:
+        parent = Tag.objects.create(name="Parent")
+        self.tag2.tn_parent = parent
+        self.tag2.save()
+        doc = DocumentFactory()
+        doc.tags.add(self.tag1, self.tag2, self.tag3)
+        trash = DocumentFactory()
+        trash.tags.add(self.tag1)
+        trash.delete()
+        action = WorkflowAction.objects.create()
+        action.assign_tags.add(self.tag1, self.tag2)
+        trigger = WorkflowTrigger.objects.create()
+        trigger.filter_has_not_tags.add(self.tag3)
+        rule = SavedViewFilterRule.objects.create(
+            saved_view=SavedViewFactory(),
+            rule_type=6,
+            value=str(self.tag1.pk),
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"/api/tags/{self.tag2.pk}/merge/",
+                {"source_ids": [self.tag1.pk, self.tag3.pk]},
+                format="json",
+            )
+        assert response.status_code == 204
+        assert update.call_args.kwargs["kwargs"]["document_ids"] == [doc.pk]
+        for item in (doc, trash):
+            assert set(item.tags.all()) == {parent, self.tag2}
+        assert list(action.assign_tags.all()) == [self.tag2]
+        assert list(trigger.filter_has_not_tags.all()) == [self.tag2]
+        rule.refresh_from_db()
+        assert rule.value == str(self.tag2.pk)
+        assert not Tag.objects.filter(is_inbox_tag=True).exists()
+        assert Tag.get_or_create_by_name(name__iexact="T1") == (self.tag2, False)
+        response = self.client.get("/api/tags/", {"name__icontains": "t1"})
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["synonyms"] == ["t1", "t3"]
+        response = self.client.post(
+            "/api/tags/",
+            {"name": "t1", "owner": None},
+            format="json",
+        )
+        assert response.status_code == 400
+        new_doc = DocumentFactory()
+        response = self.client.patch(
+            f"/api/documents/{new_doc.pk}/",
+            {"tags": [self.tag1.pk, self.tag2.pk]},
+            format="json",
+        )
+        assert response.status_code == 200
+        assert set(new_doc.tags.all()) == {parent, self.tag2}
+
+    def test_merge_single_value_metadata_and_old_upload_ids(self) -> None:
+        doc = DocumentFactory(correspondent=self.c1, document_type=self.dt1)
+        action = WorkflowAction.objects.create(assign_correspondent=self.c1)
+        for resource, old, target, keep in (
+            ("correspondents", self.c1, self.c2, True),
+            ("document_types", self.dt1, self.dt2, False),
+        ):
+            response = self.client.post(
+                f"/api/{resource}/{target.pk}/merge/",
+                {"source_ids": [old.pk], "keep_synonyms": keep},
+                format="json",
+            )
+            assert response.status_code == 204
+        doc.refresh_from_db()
+        action.refresh_from_db()
+        assert doc.correspondent == action.assign_correspondent == self.c2
+        assert doc.document_type == self.dt2
+        assert not DocumentType.all_objects.filter(pk=self.dt1.pk).exists()
+        assert (
+            PostDocumentSerializer().fields["correspondent"].run_validation(self.c1.pk)
+            == self.c2
+        )
+        response = self.client.post(
+            f"/api/correspondents/{self.c3.pk}/merge/",
+            {"source_ids": [self.c2.pk]},
+            format="json",
+        )
+        assert response.status_code == 204
+        assert Correspondent.resolve(self.c1.pk) == self.c3
+
+    def test_merge_refuses_invalid_selections_and_inaccessible_documents(self) -> None:
+        self.tag3.tn_parent = self.tag1
+        self.tag3.save()
+        url = f"/api/tags/{self.tag2.pk}/merge/"
+        for ids in ([], [self.tag2.pk], [self.tag1.pk], [self.tag3.pk] * 2):
+            assert (
+                self.client.post(url, {"source_ids": ids}, format="json").status_code
+                == 400
+            )
+        user = UserFactory()
+        grant_global(user, "view_tag", "change_tag", "delete_tag", "change_document")
+        self.client.force_authenticate(user)
+        doc = DocumentFactory(owner=UserFactory())
+        doc.tags.add(self.tag3)
+        response = self.client.post(url, {"source_ids": [self.tag3.pk]}, format="json")
+        assert response.status_code == 403
+        assert list(doc.tags.all()) == [self.tag3]
+
+    def test_manage_synonyms_preserves_ids_and_existing_documents(self) -> None:
+        doc = DocumentFactory()
+        doc.tags.add(self.tag1)
+        url = f"/api/tags/{self.tag1.pk}/"
+        response = self.client.patch(
+            url,
+            {
+                "synonym_changes": [
+                    {"action": "add", "name": name}
+                    for name in ("Old", "Move", "Split", "Delete")
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+        assert set(response.data["synonyms"]) == {"Old", "Move", "Split", "Delete"}
+        ids = dict(
+            Tag.all_objects.filter(canonical=self.tag1).values_list("name", "pk"),
+        )
+        response = self.client.patch(
+            url,
+            {
+                "synonym_changes": [
+                    {"action": "rename", "name": "Old", "new_name": "New"},
+                    {"action": "move", "name": "Move", "target_id": self.tag2.pk},
+                    {"action": "promote", "name": "Split"},
+                    {"action": "remove", "name": "Delete"},
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+        assert response.data["synonyms"] == ["New"]
+        assert Tag.all_objects.get(pk=ids["Old"]).name == "New"
+        assert Tag.resolve(ids["Move"]) == self.tag2
+        assert Tag.objects.get(pk=ids["Split"]).matching_algorithm == Tag.MATCH_NONE
+        assert not Tag.all_objects.filter(pk=ids["Delete"]).exists()
+        assert list(doc.tags.all()) == [self.tag1]
+
+    def test_invalid_synonym_rolls_back_metadata_and_other_changes(self) -> None:
+        for resource, item, other in (
+            ("correspondents", self.c1, self.c2),
+            ("document_types", self.dt1, self.dt2),
+        ):
+            original = item.name
+            response = self.client.patch(
+                f"/api/{resource}/{item.pk}/",
+                {
+                    "name": "Changed",
+                    "synonym_changes": [
+                        {"action": "add", "name": "First"},
+                        {"action": "add", "name": other.name},
+                    ],
+                },
+                format="json",
+            )
+            assert response.status_code == 400
+            assert "synonym_changes" in response.data
+            item.refresh_from_db()
+            assert item.name == original
+            assert not type(item).all_objects.filter(canonical=item).exists()
+
+    def test_synonym_management_requires_owner_and_valid_destination(self) -> None:
+        owner = UserFactory()
+        tag = Tag.objects.create(owner=owner, name="Owned")
+        alias = Tag.all_objects.create(owner=owner, name="Alias", canonical=tag)
+        url = f"/api/tags/{tag.pk}/"
+        change = {"action": "move", "name": "Alias", "target_id": self.tag2.pk}
+        response = self.client.patch(url, {"synonym_changes": [change]}, format="json")
+        assert response.status_code == 400
+        editor = UserFactory()
+        grant_global(editor, "view_tag", "change_tag", "delete_tag")
+        grant_object(editor, tag, "view_tag", "change_tag")
+        self.client.force_authenticate(editor)
+        response = self.client.patch(
+            url,
+            {"synonym_changes": [{"action": "remove", "name": "Alias"}]},
+            format="json",
+        )
+        assert response.status_code == 403
+        assert Tag.resolve(alias.pk) == tag
 
     def test_object_filters(self) -> None:
         response = self.client.get(

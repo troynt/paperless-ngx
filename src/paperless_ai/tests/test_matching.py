@@ -50,6 +50,14 @@ class TestAIMatching(TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].name, "Test Tag 1")
 
+    def test_synonym_and_canonical_suggestions_only_assign_one_tag(self) -> None:
+        alias = Tag.all_objects.create(name="Invoices", canonical=self.tag1)
+        names = [alias.name, self.tag1.name]
+        matched = match_tags_by_name(names, user=None)
+        assert matched == [self.tag1]
+        assert extract_unmatched_names(names, matched) == []
+        assert resolve_tag_ids([alias.pk, self.tag1.pk], user=None) == [self.tag1]
+
     def test_match_correspondents_by_name(self) -> None:
         names = ["Test Correspondent 1", "Nonexistent Correspondent"]
         result = match_correspondents_by_name(names, user=None)

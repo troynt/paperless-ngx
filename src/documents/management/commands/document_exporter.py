@@ -332,9 +332,9 @@ class Command(CryptMixin, PaperlessCommand):
         #    paths, note, documents and ui_settings
         _excluded_usernames = ["consumer", "AnonymousUser"]
         manifest_key_to_object_query: dict[str, QuerySet[Any]] = {
-            "correspondents": Correspondent.objects.all(),
-            "tags": Tag.objects.all(),
-            "document_types": DocumentType.objects.all(),
+            "correspondents": Correspondent.all_objects.all(),
+            "tags": Tag.all_objects.all(),
+            "document_types": DocumentType.all_objects.all(),
             "storage_paths": StoragePath.objects.all(),
             "mail_accounts": MailAccount.objects.all(),
             "mail_rules": MailRule.objects.all(),
