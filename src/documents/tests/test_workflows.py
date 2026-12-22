@@ -61,6 +61,7 @@ from documents.models import WorkflowActionWebhook
 from documents.models import WorkflowRun
 from documents.models import WorkflowTrigger
 from documents.plugins.base import StopConsumeTaskError
+from documents.search.queue import drain_pending_updates
 from documents.serialisers import WorkflowTriggerSerializer
 from documents.signals import document_consumption_finished
 from documents.tests.utils import SampleDirMixin
@@ -1087,6 +1088,7 @@ class TestWorkflows(
         doc.refresh_from_db()
         self.assertEqual(doc.title, "Linked document")
 
+        drain_pending_updates()
         grant_global(self.user2, "view_document")
         self.client.force_authenticate(user=self.user2)
         response = self.client.get("/api/documents/?title_search=linked")
