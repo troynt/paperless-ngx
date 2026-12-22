@@ -176,24 +176,25 @@
               </div>
             </div>
 
-            <h5 class="mt-3 mt-md-0" id="update-checking" i18n>Update checking</h5>
-            <div class="row mb-3">
-              <div class="col d-flex flex-row align-items-start">
-                <pngx-input-check i18n-title title="Enable update checking" formControlName="updateCheckingEnabled"></pngx-input-check>
-                <button class="btn btn-sm btn-link text-muted me-auto p-0 ms-2" title="What's this?" i18n-title type="button" triggers="mouseenter:mouseleave" [ngbPopover]="updatesPopover" [autoClose]="true">
-                  <pngx-bs-icon name="question-circle"></pngx-bs-icon>
-                </button>
-                <ng-template #updatesPopover>
-                  <p i18n>
-                    Update checking works by pinging the public GitHub API for the latest release to determine whether a new version is available. Actual updating of the app must still be performed manually.
-                  </p>
-                  <p class="mb-0">
-                    <em i18n>No tracking data is collected by the app in any way.</em>
-                  </p>
-                </ng-template>
+            @if (settings.updateCheckingAvailable()) {
+              <h5 class="mt-3 mt-md-0" id="update-checking" i18n>Update checking</h5>
+              <div class="row mb-3">
+                <div class="col d-flex flex-row align-items-start">
+                  <pngx-input-check i18n-title title="Enable update checking" formControlName="updateCheckingEnabled"></pngx-input-check>
+                  <button class="btn btn-sm btn-link text-muted me-auto p-0 ms-2" title="What's this?" i18n-title type="button" triggers="mouseenter:mouseleave" [ngbPopover]="updatesPopover" [autoClose]="true">
+                    <pngx-bs-icon name="question-circle"></pngx-bs-icon>
+                  </button>
+                  <ng-template #updatesPopover>
+                    <p i18n>
+                      Update checking works by pinging the public GitHub API for the latest release to determine whether a new version is available. Actual updating of the app must still be performed manually.
+                    </p>
+                    <p class="mb-0">
+                      <em i18n>No tracking data is collected by the app in any way.</em>
+                    </p>
+                  </ng-template>
+                </div>
               </div>
-            </div>
-
+            }
             <h5 class="mt-3" i18n>Saved Views</h5>
             <div class="row">
               <div class="col">

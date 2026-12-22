@@ -211,7 +211,10 @@ export class AppFrameComponent
     this.lastScrollY = window.scrollY
     this.detectClassicScrollbars()
 
-    if (this.settingsService.get(SETTINGS_KEYS.UPDATE_CHECKING_ENABLED)) {
+    if (
+      this.settingsService.updateCheckingAvailable() &&
+      this.settingsService.get(SETTINGS_KEYS.UPDATE_CHECKING_ENABLED)
+    ) {
       this.checkForUpdates()
     }
     if (

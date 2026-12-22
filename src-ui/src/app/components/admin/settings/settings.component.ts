@@ -145,7 +145,7 @@ export class SettingsComponent
 {
   private documentListViewService = inject(DocumentListViewService)
   private toastService = inject(ToastService)
-  private settings = inject(SettingsService)
+  protected settings = inject(SettingsService)
   currentLocale = inject(LOCALE_ID)
   private viewportScroller = inject(ViewportScroller)
   private activatedRoute = inject(ActivatedRoute)

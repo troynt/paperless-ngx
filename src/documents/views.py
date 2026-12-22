@@ -4404,14 +4404,10 @@ class UiSettingsView(GenericAPIView[Any]):
         ui_settings = {}
         if hasattr(user, "ui_settings"):
             ui_settings = user.ui_settings.settings
-        if "update_checking" in ui_settings:
-            ui_settings["update_checking"]["backend_setting"] = (
-                settings.ENABLE_UPDATE_CHECK
-            )
-        else:
-            ui_settings["update_checking"] = {
-                "backend_setting": settings.ENABLE_UPDATE_CHECK,
-            }
+        ui_settings.setdefault("update_checking", {}).update(
+            available=settings.UPDATE_CHECKING_AVAILABLE,
+            backend_setting=settings.ENABLE_UPDATE_CHECK,
+        )
 
         ui_settings["trash_delay"] = settings.EMPTY_TRASH_DELAY
 
@@ -4637,6 +4633,11 @@ class RemoteVersionView(GenericAPIView[Any]):
     cache_key = "remote_version_view_latest_release"
 
     def get(self, request, format=None):
+        if not settings.UPDATE_CHECKING_AVAILABLE:
+            return Response(
+                {"version": version.__full_version_str__, "update_available": False},
+            )
+
         current_version = packaging_version.parse(version.__full_version_str__)
         remote_version = cache.get(self.cache_key)
         if remote_version is None:
@@ -4721,6 +4722,15 @@ class ReleaseNotesView(GenericAPIView[Any]):
                 until = packaging_version.parse(until_param)
         except packaging_version.InvalidVersion:
             return HttpResponseBadRequest("Invalid version")
+        if not settings.UPDATE_CHECKING_AVAILABLE:
+            return Response(
+                {
+                    "version": version.__full_version_str__,
+                    "releases": [],
+                    "stars": None,
+                },
+            )
+
         # Newer releases can be requested e.g. for "update available"
         until = until or current_version
 

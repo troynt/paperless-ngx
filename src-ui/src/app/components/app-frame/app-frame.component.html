@@ -398,55 +398,61 @@
             </li>
             <li class="nav-item" [class.visually-hidden]="slimSidebarEnabled">
               <div class="text-muted small d-flex align-items-center flex-wrap nav-label">
-                <div class="me-2">
-                  <button type="button" class="bg-transparent border-0 p-0 text-muted" (click)="showReleaseNotes()" title="See what's new in this version" i18n-title>
+                @if (!settingsService.updateCheckingAvailable()) {
+                  <a class="text-muted" href="https://github.com/troynt/paperless-ngx" target="_blank" rel="noopener noreferrer">
                     {{ versionString }}
-                  </button>
-                  @if (settingsService.unseenReleasesSince()) {
-                    <div class="btn-group ms-2 align-baseline">
-                      <button type="button" class="btn btn-whats-new rounded-start-pill smaller py-1 px-2 fw-bold lh-sm" (click)="showReleaseNotes()"
-                        title="See what's new in this version" i18n-title i18n>New</button>
-                      <button type="button" class="btn btn-whats-new rounded-end-pill smaller py-1 px-1 lh-sm d-flex align-items-center" (click)="dismissReleaseNotes()"
-                        title="Dismiss" i18n-title aria-label="Dismiss" i18n-aria-label>
-                        <pngx-bs-icon name="x" class="d-flex" width="1em" height="1em"></pngx-bs-icon>
-                      </button>
-                    </div>
-                  }
-                </div>
-                @if (!settingsService.updateCheckingIsSet || appRemoteVersion()) {
-                  <div class="version-check d-flex align-items-center">
-                    <ng-template #updateCheckingNotEnabledPopContent>
-                      <p class="small mb-2">
-                        <ng-container i18n>Paperless-ngx can automatically check for updates</ng-container>
-                      </p>
-                      <div class="btn-group btn-group-xs flex-fill w-100">
-                        <button class="btn btn-outline-primary" (click)="setUpdateChecking(true)">Enable</button>
-                        <button class="btn btn-outline-secondary" (click)="setUpdateChecking(false)">Disable</button>
-                      </div>
-                      <p class="small mb-0 mt-2">
-                        <a class="small text-decoration-none fst-italic" routerLink="/settings" fragment="update-checking" i18n>
-                          How does this work?
-                        </a>
-                      </p>
-                    </ng-template>
-                    @if (settingsService.updateCheckingIsSet) {
-                      @if (appRemoteVersion().update_available) {
-                        <button type="button" class="bg-transparent border-0 p-0 small text-primary" (click)="showAvailableReleaseNotes()"
-                          title="Paperless-ngx {{ appRemoteVersion().version }} is available" i18n-title>
-                          <pngx-bs-icon width="1.2em" height="1.2em" name="info-circle" class="me-1"></pngx-bs-icon>
-                          @if (appRemoteVersion()?.update_available) {
-                            <ng-container i18n>Update available</ng-container>
-                          }
+                  </a>
+                } @else {
+                  <div class="me-2">
+                    <button type="button" class="bg-transparent border-0 p-0 text-muted" (click)="showReleaseNotes()" title="See what's new in this version" i18n-title>
+                      {{ versionString }}
+                    </button>
+                    @if (settingsService.unseenReleasesSince()) {
+                      <div class="btn-group ms-2 align-baseline">
+                        <button type="button" class="btn btn-whats-new rounded-start-pill smaller py-1 px-2 fw-bold lh-sm" (click)="showReleaseNotes()"
+                          title="See what's new in this version" i18n-title i18n>New</button>
+                        <button type="button" class="btn btn-whats-new rounded-end-pill smaller py-1 px-1 lh-sm d-flex align-items-center" (click)="dismissReleaseNotes()"
+                          title="Dismiss" i18n-title aria-label="Dismiss" i18n-aria-label>
+                          <pngx-bs-icon name="x" class="d-flex" width="1em" height="1em"></pngx-bs-icon>
                         </button>
-                      }
-                    } @else {
-                      <a  *pngxIfPermissions="{ action: PermissionAction.Change, type: PermissionType.UISettings }" class="small text-decoration-none" routerLink="/settings" fragment="update-checking" aria-label="Configure update checking" i18n-aria-label
-                        [ngbPopover]="updateCheckingNotEnabledPopContent" popoverClass="shadow" triggers="mouseenter"
-                        container="body">
-                        <pngx-bs-icon width="1.2em" height="1.2em" name="info-circle"></pngx-bs-icon>
-                      </a>
+                      </div>
                     }
                   </div>
+                  @if (!settingsService.updateCheckingIsSet || appRemoteVersion()) {
+                    <div class="version-check d-flex align-items-center">
+                      <ng-template #updateCheckingNotEnabledPopContent>
+                        <p class="small mb-2">
+                          <ng-container i18n>Paperless-ngx can automatically check for updates</ng-container>
+                        </p>
+                        <div class="btn-group btn-group-xs flex-fill w-100">
+                          <button class="btn btn-outline-primary" (click)="setUpdateChecking(true)">Enable</button>
+                          <button class="btn btn-outline-secondary" (click)="setUpdateChecking(false)">Disable</button>
+                        </div>
+                        <p class="small mb-0 mt-2">
+                          <a class="small text-decoration-none fst-italic" routerLink="/settings" fragment="update-checking" i18n>
+                            How does this work?
+                          </a>
+                        </p>
+                      </ng-template>
+                      @if (settingsService.updateCheckingIsSet) {
+                        @if (appRemoteVersion().update_available) {
+                          <button type="button" class="bg-transparent border-0 p-0 small text-primary" (click)="showAvailableReleaseNotes()"
+                            title="Paperless-ngx {{ appRemoteVersion().version }} is available" i18n-title>
+                            <pngx-bs-icon width="1.2em" height="1.2em" name="info-circle" class="me-1"></pngx-bs-icon>
+                            @if (appRemoteVersion()?.update_available) {
+                              <ng-container i18n>Update available</ng-container>
+                            }
+                          </button>
+                        }
+                      } @else {
+                        <a  *pngxIfPermissions="{ action: PermissionAction.Change, type: PermissionType.UISettings }" class="small text-decoration-none" routerLink="/settings" fragment="update-checking" aria-label="Configure update checking" i18n-aria-label
+                          [ngbPopover]="updateCheckingNotEnabledPopContent" popoverClass="shadow" triggers="mouseenter"
+                          container="body">
+                          <pngx-bs-icon width="1.2em" height="1.2em" name="info-circle"></pngx-bs-icon>
+                        </a>
+                      }
+                    </div>
+                  }
                 }
               </div>
             </li>

@@ -398,6 +398,22 @@ describe('SettingsService', () => {
     expect(req.request.method).toEqual('POST')
   })
 
+  it('does not migrate legacy update preferences or track releases when unavailable', () => {
+    httpTestingController
+      .expectOne(`${environment.apiBaseUrl}ui_settings/`)
+      .flush({
+        ...ui_settings,
+        user: { ...ui_settings.user, is_superuser: true },
+        settings: {
+          ...ui_settings.settings,
+          documentListSize: 50,
+          version: '3.5.1',
+          update_checking: { available: false, backend_setting: true },
+        },
+      })
+    httpTestingController.expectNone(`${environment.apiBaseUrl}ui_settings/`)
+  })
+
   it('seeds last seen version on first load', () => {
     const settings = {
       ...ui_settings,
@@ -405,7 +421,11 @@ describe('SettingsService', () => {
       settings: {
         ...ui_settings.settings,
         documentListSize: 50,
-        update_checking: { enabled: false, backend_setting: 'default' },
+        update_checking: {
+          available: true,
+          enabled: false,
+          backend_setting: 'default',
+        },
       },
     }
     settings.settings['version'] = '3.5.1'
@@ -430,7 +450,11 @@ describe('SettingsService', () => {
       settings: {
         ...ui_settings.settings,
         documentListSize: 50,
-        update_checking: { enabled: false, backend_setting: 'default' },
+        update_checking: {
+          available: true,
+          enabled: false,
+          backend_setting: 'default',
+        },
       },
     }
     settings.settings['version'] = '3.5.1'

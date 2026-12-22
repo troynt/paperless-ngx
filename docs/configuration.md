@@ -2081,10 +2081,10 @@ started by the container.
 
 !!! note
 
-    This setting was deprecated in favor of a frontend setting after
-    v1.9.2. A one-time migration is performed for users who have this
-    setting set. This setting is always ignored if the corresponding
-    frontend setting has been set.
+    This fork disables upstream update checks and release notes, even if
+    you previously enabled them in the web interface or set this variable.
+    The sidebar version links to the fork. See [updating with Docker](administration.md#docker-updating)
+    for how to get the latest published build.
 
 ## Email sending
 
