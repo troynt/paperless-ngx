@@ -8,9 +8,9 @@ title: Home
 
 **[troynt/paperless-ngx](https://github.com/troynt/paperless-ngx)** is an independent fork of
 [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx), a self-hosted document archive.
-This fork lets you [merge duplicate tags, correspondents and document types](usage.md#merging-duplicates)
-and [keep old names and IDs as synonyms](usage.md#managing-synonyms).
-See [what else this fork adds](https://github.com/troynt/paperless-ngx#what-this-fork-adds).
+This fork focuses on performance and welcomes small fixes without a prior discussion.
+See [why we forked](https://github.com/troynt/paperless-ngx#why-fork) and
+[what this fork adds](https://github.com/troynt/paperless-ngx#what-this-fork-adds).
 
 [Install this fork](setup.md#docker){ .md-button .md-button--primary .index-callout }
 [Upstream demo](https://demo.paperless-ngx.com){ .md-button .md-button--secondary target=\_blank }
@@ -207,7 +207,7 @@ For bugs please [open an issue](https://github.com/paperless-ngx/paperless-ngx/i
 
 ## Contributing
 
-For this fork, target `main` in `troynt/paperless-ngx` and read the [fork's contribution guidelines](https://github.com/troynt/paperless-ngx/blob/main/CONTRIBUTING.md#this-fork).
+For this fork, target `main` in `troynt/paperless-ngx` and read the [fork's contribution guidelines](https://github.com/troynt/paperless-ngx/blob/main/CONTRIBUTING.md).
 For the official project, follow the [upstream guidelines](https://github.com/paperless-ngx/paperless-ngx/blob/dev/CONTRIBUTING.md).
 
 ### Translation

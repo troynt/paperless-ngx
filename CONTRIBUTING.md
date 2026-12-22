@@ -1,8 +1,15 @@
 # Contributing
 
-For `troynt/paperless-ngx`, target `main` and follow the [fork's AI policy](#this-fork).
-The branch, release, translation and automatic maintenance instructions below
-describe the upstream Paperless-ngx project.
+For `troynt/paperless-ngx`, open a pull request against `main`.
+Small fixes and focused performance improvements need no prior issue, feature
+request or discussion. Briefly describe the problem, your change and how you
+checked it. For performance fixes, before-and-after timings or query counts
+are helpful when available.
+
+Follow the [fork's AI policy](#this-fork). The discussion, branch, review,
+release, translation and maintenance processes described below are upstream's.
+
+## Contributing upstream
 
 If you feel like contributing to the project, please do! Bug fixes and improvements are always welcome.
 
@@ -54,6 +61,8 @@ Before you can run `pytest`, ensure to [properly set up your local environment](
 ... is available [in the documentation](https://docs.paperless-ngx.com/development).
 
 # Merging PRs
+
+This section describes the upstream review process, not the requirements for this fork.
 
 Once you have submitted a **P**ull **R**equest it will be reviewed, approved, and merged by one or more community members of any team. Automated code tests and formatting checks must be passed.
 
