@@ -6,11 +6,14 @@ title: Home
 ![image](assets/logo_full_black.svg#only-light){.index-logo}
 ![image](assets/logo_full_eee.svg#only-dark){.index-logo}
 
-**Paperless-ngx** is a _community-supported_ open-source document management system that transforms your
-physical documents into a searchable online archive so you can keep, well, _less paper_.
+**[troynt/paperless-ngx](https://github.com/troynt/paperless-ngx)** is an independent fork of
+[Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx), a self-hosted document archive.
+This fork lets you [merge duplicate tags, correspondents and document types](usage.md#merging-duplicates)
+and [keep old names and IDs as synonyms](usage.md#managing-synonyms).
+See [what else this fork adds](https://github.com/troynt/paperless-ngx#what-this-fork-adds).
 
-[Get started](setup.md){ .md-button .md-button--primary .index-callout }
-[Demo](https://demo.paperless-ngx.com){ .md-button .md-button--secondary target=\_blank }
+[Install this fork](setup.md#docker){ .md-button .md-button--primary .index-callout }
+[Upstream demo](https://demo.paperless-ngx.com){ .md-button .md-button--secondary target=\_blank }
 
 <div class="demo-sponsor">
   <span>Demo hosting by</span>
@@ -27,6 +30,8 @@ physical documents into a searchable online archive so you can keep, well, _less
 <div class="clear"></div>
 
 ## Features
+
+The following features are shared with upstream Paperless-ngx.
 
 - **Organize and index** your scanned documents with tags, correspondents, types, and more.
 - _Your_ data is stored locally on _your_ server and is never transmitted or shared in any way, unless you explicitly choose to do so.
@@ -188,6 +193,8 @@ Mobile devices are supported.
 
 ## Support
 
+The channels below are for **upstream Paperless-ngx**. Please report bugs there only if you can reproduce them on an official build.
+
 Community support is available via [GitHub Discussions](https://github.com/paperless-ngx/paperless-ngx/discussions/) and [the Matrix chat room](https://matrix.to/#/#paperless:matrix.org).
 
 ### Feature Requests
@@ -200,7 +207,8 @@ For bugs please [open an issue](https://github.com/paperless-ngx/paperless-ngx/i
 
 ## Contributing
 
-People interested in continuing the work on paperless-ngx are encouraged to reach out on [GitHub](https://github.com/paperless-ngx/paperless-ngx) or [the Matrix chat room](https://matrix.to/#/#paperless:matrix.org). If you would like to contribute to the project on an ongoing basis there are multiple teams (frontend, ci/cd, etc) that could use your help so please reach out!
+For this fork, target `main` in `troynt/paperless-ngx` and read the [fork's contribution guidelines](https://github.com/troynt/paperless-ngx/blob/main/CONTRIBUTING.md#this-fork).
+For the official project, follow the [upstream guidelines](https://github.com/paperless-ngx/paperless-ngx/blob/dev/CONTRIBUTING.md).
 
 ### Translation
 

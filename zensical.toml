@@ -1,17 +1,14 @@
 [project]
 
-site_name = "Paperless-ngx"
-site_description = "Documentation for the Paperless-ngx document management system software."
-site_author = "the Paperless-ngx team"
-
-site_url = "https://docs.paperless-ngx.com/"
+site_name = "Paperless-ngx (troynt's fork)"
+site_description = "Documentation for troynt's independent fork of Paperless-ngx."
 
 copyright = """
 Copyright &copy; 2016 - 2026 Daniel Quinn, Jonas Winkler, and the Paperless-ngx team
 """
 
-repo_url = "https://github.com/paperless-ngx/paperless-ngx"
-repo_name = "paperless-ngx/paperless-ngx"
+repo_url = "https://github.com/troynt/paperless-ngx"
+repo_name = "troynt/paperless-ngx"
 
 nav = [
   "index.md",
@@ -92,15 +89,7 @@ code = "Roboto Mono"
 # Extras
 [[project.extra.social]]
 icon = "fontawesome/brands/github"
-link = "https://github.com/paperless-ngx/paperless-ngx"
-
-[[project.extra.social]]
-icon = "fontawesome/brands/docker"
-link = "https://hub.docker.com/r/paperlessngx/paperless-ngx"
-
-[[project.extra.social]]
-icon = "material/chat"
-link = "https://matrix.to/#/#paperless:matrix.org"
+link = "https://github.com/troynt/paperless-ngx"
 
 # Extensions
 [project.markdown_extensions.attr_list]
