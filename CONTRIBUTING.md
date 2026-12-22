@@ -23,9 +23,9 @@ for setup and benchmarks. Run the checks relevant to your change:
 
 ### This fork
 
-AI-generated contributions and agent-opened PRs are welcome. In each PR, issue
-or comment, disclose what AI wrote or changed, including code, tests, docs and
-the PR description itself. Agents must also follow [AGENTS.md](AGENTS.md#contribution-boundaries).
+AI-generated contributions and agent-opened PRs are welcome. We assume AI may
+have been involved, so no disclosure is required for this fork.
+Agents must follow [AGENTS.md](AGENTS.md#contribution-boundaries).
 
 Before merging, a human must review the changes, verify the results and take
 responsibility for the contribution.
