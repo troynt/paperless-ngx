@@ -212,12 +212,9 @@ RUN set -eux \
 # copy backend
 COPY --chown=1000:1000 ./src ./
 
-# copy frontend
-COPY --from=compile-frontend --chown=1000:1000 /src/src/documents/static/frontend/ ./documents/static/frontend/
-
-# add users, setup scripts
-# Mount the compiled frontend to expected location
-RUN set -eux \
+# Mount the frontend so only the deduplicated, root-owned files enter the image.
+RUN --mount=from=compile-frontend,source=/src/src/documents/static/frontend,target=/tmp/frontend \
+  set -eux \
   && sed -i '1s|^#!/usr/bin/env python3|#!/command/with-contenv python3|' manage.py \
   && echo "Setting up user/group" \
     && addgroup --gid 1000 paperless \
@@ -237,12 +234,16 @@ RUN set -eux \
     && chmod 1777 /run \
   && echo "Removing setuid from s6-overlay-suexec for rootless compat" \
     && chmod u-s /command/s6-overlay-suexec \
+  # collectstatic --link skips copying the files, so deduplicate the source first.
+  && cp -R /tmp/frontend ./documents/static/frontend \
+  && /usr/local/bin/deduplicate.py ./documents/static/frontend \
+  && diff -qr /tmp/frontend ./documents/static/frontend \
   && echo "Collecting static files" \
     && PAPERLESS_SECRET_KEY=build-time-dummy s6-setuidgid paperless python3 manage.py collectstatic --clear --no-input --link \
     && PAPERLESS_SECRET_KEY=build-time-dummy s6-setuidgid paperless python3 manage.py compilemessages \
     && /usr/local/bin/deduplicate.py --verbose /usr/src/paperless/static/ \
   # Keep usermod from changing ownership of static assets during UID remapping.
-  && chown -hR root:root /usr/src/paperless/src/documents/static/frontend /usr/src/paperless/static
+  && chown -hR root:root /usr/src/paperless/static
 
 VOLUME ["/usr/src/paperless/data", \
         "/usr/src/paperless/media", \
