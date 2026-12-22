@@ -6,6 +6,7 @@
 .venv/
 ./src-ui/node_modules
 ./src-ui/dist
+./src/documents/static/frontend
 # IDE folders
 .idea/
 .vscode/
