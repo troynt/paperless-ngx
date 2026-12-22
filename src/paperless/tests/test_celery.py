@@ -3,17 +3,29 @@ import os
 import pickle
 import subprocess
 import sys
+from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from celery.beat import ScheduleEntry
+from celery.beat import Service
+from django.db import OperationalError
 from django.test import override_settings
+from pytest_mock import MockerFixture
 
+from documents.models import Tag
+from documents.models import Workflow
+from documents.models import WorkflowTrigger
+from paperless.celery import app
 from paperless.celery import signed_pickle_dumps
 from paperless.celery import signed_pickle_loads
+from paperless.models import ApplicationConfiguration
 from paperless.signed_pickle import HMAC_SIZE
 from paperless.signed_pickle import compute_signature
 from paperless.signed_pickle import verify_signed
+from paperless_mail.models import MailAccount
+from paperless_mail.models import MailRule
 
 
 def test_tasks_registered_without_system_checks() -> None:
@@ -50,6 +62,87 @@ assert "paperless.urls" not in sys.modules
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.django_db(transaction=True)
+class TestScheduledDispatch:
+    @pytest.fixture
+    def dispatch(self, mocker: MockerFixture) -> Callable[[str], bool]:
+        service = Service(app=app, scheduler_cls=app.conf.beat_scheduler)
+        scheduler = service.get_scheduler(lazy=True)
+        publish = mocker.patch.object(scheduler, "apply_async")
+
+        def run(name: str) -> bool:
+            publish.reset_mock()
+            entry = ScheduleEntry(name=name, app=app, **app.conf.beat_schedule[name])
+            scheduler.apply_entry(entry)
+            return publish.called
+
+        return run
+
+    def test_mail_tracks_enabled_rules_without_restart(
+        self,
+        dispatch: Callable[[str], bool],
+    ) -> None:
+        name = "Check all e-mail accounts"
+        assert not dispatch(name)
+        account = MailAccount.objects.create(name="Inbox")
+        assert not dispatch(name)
+        rule = MailRule.objects.create(account=account, name="Invoices")
+        assert dispatch(name)
+        rule.enabled = False
+        rule.save()
+        assert not dispatch(name)
+
+    def test_only_enabled_scheduled_workflows(
+        self,
+        dispatch: Callable[[str], bool],
+    ) -> None:
+        name = "Check and run scheduled workflows"
+        workflow = Workflow.objects.create(name="Reminders")
+        workflow.triggers.create(type=WorkflowTrigger.WorkflowTriggerType.MANUAL)
+        assert not dispatch(name)
+        workflow.triggers.create(type=WorkflowTrigger.WorkflowTriggerType.SCHEDULED)
+        assert dispatch(name)
+        workflow.enabled = False
+        workflow.save()
+        assert not dispatch(name)
+
+    def test_classifier_training_and_cleanup(
+        self,
+        dispatch: Callable[[str], bool],
+        tmp_path: Path,
+    ) -> None:
+        name = "Train the classifier"
+        model = tmp_path / "model"
+        with override_settings(MODEL_FILE=model):
+            assert not dispatch(name)
+            model.touch()
+            assert dispatch(name)
+            model.unlink()
+            Tag.objects.create(name="Auto", matching_algorithm=Tag.MATCH_AUTO)
+            assert dispatch(name)
+
+    @override_settings(AI_ENABLED=True, LLM_EMBEDDING_BACKEND=None)
+    def test_llm_index_requires_ai_and_embeddings(
+        self,
+        dispatch: Callable[[str], bool],
+    ) -> None:
+        name = "Rebuild LLM index"
+        assert not dispatch(name)
+        ApplicationConfiguration.objects.update(llm_embedding_backend="ollama")
+        assert dispatch(name)
+        ApplicationConfiguration.objects.update(ai_enabled=False)
+        assert not dispatch(name)
+
+    def test_dispatch_defers_to_worker_on_db_error(
+        self,
+        dispatch: Callable[[str], bool],
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch.object(MailRule.objects, "filter", side_effect=OperationalError)
+        assert dispatch("Check all e-mail accounts")
+        assert dispatch("Perform sanity check")
 
 
 class TestSignedPickleSerializer:
