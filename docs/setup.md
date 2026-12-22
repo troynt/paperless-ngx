@@ -181,12 +181,11 @@ to a positive number to enable polling and disable native filesystem notificatio
     - `libpq-dev` for PostgreSQL
     - `libmagic-dev` for mime type detection
     - `mariadb-client` for MariaDB compile time
-    - `poppler-utils` for thumbnail generation and barcode detection
 
     Use this list for your preferred package management:
 
     ```
-    python3 python3-pip python3-dev fonts-liberation gnupg libpq-dev default-libmysqlclient-dev pkg-config libmagic-dev poppler-utils
+    python3 python3-pip python3-dev fonts-liberation gnupg libpq-dev default-libmysqlclient-dev pkg-config libmagic-dev
     ```
 
     These dependencies are required for OCRmyPDF, which is used for text

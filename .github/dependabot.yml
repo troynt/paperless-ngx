@@ -69,7 +69,6 @@ updates:
       document-processing:
         patterns:
           - "ocrmypdf"
-          - "pdf2image"
           - "zxing-cpp"
           - "tika-client"
           - "gotenberg-client"

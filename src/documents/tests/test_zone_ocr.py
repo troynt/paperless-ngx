@@ -3347,7 +3347,7 @@ class TestRenderPages:
 
         def render(in_path: Path, out_stem: Path, *, page: int, **kwargs: Any) -> Path:
             if page == 1:
-                raise ParseError("pdftoppm failed at ['pdftoppm']")
+                raise ParseError("PDF rendering failed")
             out_path = out_stem.with_suffix(".pgm")
             out_path.write_bytes(b"rendered")
             return out_path
@@ -3754,7 +3754,7 @@ class TestRunZoneExtraction:
 @pytest.mark.django_db
 @pytest.mark.usefixtures("paperless_dirs")
 class TestRealZoneOcr:
-    """End to end zone extraction using the real pdftoppm and tesseract."""
+    """End to end zone extraction using PDFium and Tesseract."""
 
     @pytest.fixture
     def template(self) -> OcrTemplate:

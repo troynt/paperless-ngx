@@ -10,15 +10,13 @@ from __future__ import annotations
 
 import codecs
 import logging
-import os
 import re
-import subprocess
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Final
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from paperless.parsers import MetadataEntry
 
 logger = logging.getLogger("paperless.parsers.utils")
@@ -26,15 +24,6 @@ logger = logging.getLogger("paperless.parsers.utils")
 # Minimum character count for a PDF to be considered "born-digital" (has real text).
 # Used by both the consumer (archive decision) and the tesseract parser (skip-OCR decision).
 PDF_TEXT_MIN_LENGTH: Final[int] = 50
-
-_PDFINFO_PAGE_SIZE: Final[re.Pattern[str]] = re.compile(
-    r"^Page\s+1 size:\s+([\d.eE+-]+) x ([\d.eE+-]+) pts",
-    re.MULTILINE,
-)
-_PDFINFO_PAGE_ROTATION: Final[re.Pattern[str]] = re.compile(
-    r"^Page\s+1 rot:\s+(\d+)",
-    re.MULTILINE,
-)
 
 
 def is_tagged_pdf(
@@ -79,46 +68,18 @@ def is_tagged_pdf(
 def extract_pdf_text(
     path: Path,
     log: logging.Logger | None = None,
+    *,
+    redo: bool = False,
 ) -> str | None:
-    """Run pdftotext on *path* and return the extracted text, or None on failure.
+    """Read embedded text in page order, returning None on failure."""
+    from pypdfium2 import PdfiumError
 
-    Parameters
-    ----------
-    path:
-        Absolute path to the PDF file.
-    log:
-        Logger for warnings.  Falls back to the module-level logger when omitted.
+    from paperless.parsers.pdfium import extract_text
 
-    Returns
-    -------
-    str | None
-        Extracted text, or ``None`` if pdftotext fails or the file is not a PDF.
-    """
-    from documents.utils import run_subprocess
-
-    _log = log or logger
     try:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            out_path = Path(tmpdir) / "text.txt"
-            run_subprocess(
-                [
-                    "pdftotext",
-                    "-q",
-                    "-layout",
-                    "-enc",
-                    "UTF-8",
-                    str(path),
-                    str(out_path),
-                ],
-                logger=_log,
-            )
-            text = read_file_handle_unicode_errors(out_path, log=_log)
-            return text or None
-    except Exception:
-        _log.warning(
-            "Error while getting text from PDF document with pdftotext",
-            exc_info=True,
-        )
+        return extract_text(path, redo=redo) or None
+    except (PdfiumError, OSError, ValueError) as e:
+        (log or logger).warning("Unable to extract PDF text from %s: %s", path, e)
         return None
 
 
@@ -150,7 +111,7 @@ def is_born_digital_text(
     text", used both to decide whether to produce an archive file and to
     decide whether OCR can be skipped. Both decisions must agree, or a
     tagged-but-textless PDF can end up with no archive AND a forced OCR pass
-    (see GH #13387): raw ``pdftotext -layout`` output can be non-empty
+    (see GH #13387): raw extracted text can be non-empty
     (whitespace/form-feed padding) even when there is no real content, so
     *text* must already be normalized via :func:`post_process_text`, not the
     raw extraction.
@@ -276,55 +237,18 @@ def get_pdf_first_page_size_points(
     path: Path,
     log: logging.Logger | None = None,
 ) -> tuple[float, float] | None:
-    """Return the first page's (width, height) in PDF points, post-rotation.
+    """Return the same cropped, rotated dimensions as the thumbnail renderer."""
+    import pypdfium2 as pdfium
+    from ocrmypdf.builtin_plugins.pypdfium import _pdfium_lock
 
-    Asks ``pdfinfo`` rather than reading the page boxes directly, so the size
-    matches what ``pdftoppm -cropbox`` renders, including poppler's clipping of
-    the CropBox to the MediaBox. pdfinfo reports the box size before rotation,
-    so width and height are swapped for 90/270 rotation.
+    from paperless.parsers.pdfium import page_size
 
-    Parameters
-    ----------
-    path:
-        Absolute path to the PDF file.
-    log:
-        Logger for warnings.  Falls back to the module-level logger when omitted.
-
-    Returns
-    -------
-    tuple[float, float] | None
-        ``(width_points, height_points)``, or ``None`` if pdfinfo fails, the
-        file has no pages, or the page size is degenerate.
-    """
-    _log = log or logger
     try:
-        proc = subprocess.run(
-            ["pdfinfo", "-f", "1", "-l", "1", str(path)],
-            capture_output=True,
-            check=True,
-            text=True,
-            errors="ignore",
-            # The labels parsed below are localized
-            env={**os.environ, "LC_ALL": "C"},
-        )
-    except (OSError, subprocess.CalledProcessError) as e:
-        _log.warning("Could not determine PDF page size for %s: %s", path, e)
+        with _pdfium_lock, pdfium.PdfDocument(path) as pdf:
+            return page_size(pdf[0]) if len(pdf) else None
+    except (pdfium.PdfiumError, OSError, ValueError) as e:
+        (log or logger).warning("Unable to determine PDF size for %s: %s", path, e)
         return None
-
-    size_match = _PDFINFO_PAGE_SIZE.search(proc.stdout)
-    if size_match is None:
-        _log.warning("Could not determine PDF page size for %s", path)
-        return None
-
-    width = float(size_match.group(1))
-    height = float(size_match.group(2))
-    if width <= 0 or height <= 0:
-        return None
-
-    rotation_match = _PDFINFO_PAGE_ROTATION.search(proc.stdout)
-    if rotation_match is not None and int(rotation_match.group(1)) in (90, 270):
-        width, height = height, width
-    return width, height
 
 
 def extract_pdf_metadata(

@@ -4,12 +4,16 @@ import logging
 import mimetypes
 import shutil
 import subprocess
+import sys
 from enum import Enum
 from pathlib import Path
 from typing import Final
 
+from PIL import Image
+
 from documents.utils import copy_file_with_basic_stats
 from documents.utils import run_subprocess
+from paperless.parsers import pdfium
 from paperless.parsers.registry import get_parser_registry
 
 logger = logging.getLogger("paperless.parsing")
@@ -59,8 +63,6 @@ def get_default_thumbnail() -> Path:
 
 _THUMBNAIL_MAX_WIDTH: Final[int] = 500
 _THUMBNAIL_MAX_HEIGHT: Final[int] = 5000
-# Used only when the page geometry cannot be read
-_THUMBNAIL_FALLBACK_DPI: Final[int] = 150
 # Applied before supersampling, so tiny pages are not enlarged
 _THUMBNAIL_MAX_DPI: Final[int] = 300
 # Rendering at a multiple and downsampling keeps text crisper
@@ -68,19 +70,9 @@ _THUMBNAIL_SUPERSAMPLE: Final[int] = 2
 
 
 class PageImageFormat(Enum):
-    """
-    Image formats a PDF page can be rasterized to, each with the suffix
-    pdftoppm gives the file and the arguments which select it.
-    """
-
-    PNG = (".png", ("-png",))
-    JPEG = (".jpg", ("-jpeg", "-jpegopt", "quality=90"))
-    # Uncompressed grayscale
-    PGM = (".pgm", ("-gray",))
-
-    def __init__(self, suffix: str, pdftoppm_args: tuple[str, ...]) -> None:
-        self.suffix = suffix
-        self.pdftoppm_args = pdftoppm_args
+    PNG = ".png"
+    JPEG = ".jpg"
+    PGM = ".pgm"
 
 
 def rasterize_pdf_page(
@@ -94,7 +86,7 @@ def rasterize_pdf_page(
     logging_group=None,
 ) -> Path:
     """
-    Rasterizes one page of a PDF to an image with pdftoppm.
+    Rasterize one page in a separate process so native work can be timed out.
 
     Args:
         in_path: The PDF to render.
@@ -102,50 +94,36 @@ def rasterize_pdf_page(
         dpi: Resolution, which may be fractional.
         image_format: The image format to write, PNG by default.
         page: The 1-based page number to render, the first page by default.
-        timeout: Seconds to allow pdftoppm to run, no limit by default.
+        timeout: Seconds to allow the renderer to run, no limit by default.
         logging_group: Group attached to the debug log record.
 
     Returns:
         The one file written, out_stem plus the format's suffix.
 
     Raises:
-        ParseError: pdftoppm failed, timed out or could not render the page.
+        ParseError: The renderer failed or timed out.
     """
+    output = out_stem.with_name(out_stem.name + image_format.value)
     args = [
-        "pdftoppm",
-        # Only the requested page is needed, first and last page are the same
-        "-f",
-        str(page),
-        "-l",
-        str(page),
-        # Resolution in DPI, which may be fractional
-        "-r",
-        str(dpi),
-        *image_format.pdftoppm_args,
-        # Write exactly one file with no page number in its name, pdftoppm
-        # appends the suffix itself
-        "-singlefile",
-        # Render the CropBox instead of the MediaBox, as a viewer would. This
-        # must be the same box get_pdf_first_page_size_points measures, or the
-        # DPI is computed for the wrong size
-        "-cropbox",
+        sys.executable,
+        "-I",
+        pdfium.__file__,
         str(in_path),
-        str(out_stem),
+        str(output),
+        str(page),
+        str(dpi),
+        str(Image.MAX_IMAGE_PIXELS or 0),
     ]
 
     logger.debug("Execute: " + " ".join(args), extra={"group": logging_group})
 
     try:
         run_subprocess(args, logger=logger, timeout=timeout)
-    except subprocess.CalledProcessError as e:
-        raise ParseError(f"pdftoppm failed at {args}") from e
+    except (subprocess.CalledProcessError, OSError) as e:
+        raise ParseError(f"Unable to render PDF page {page}") from e
     except subprocess.TimeoutExpired as e:
-        raise ParseError(f"pdftoppm timed out after {timeout}s at {args}") from e
-    except Exception as e:  # pragma: no cover
-        raise ParseError("Unknown error running pdftoppm") from e
-
-    # Not with_suffix, which would replace any dotted part of the name
-    return out_stem.with_name(out_stem.name + image_format.suffix)
+        raise ParseError(f"PDF rendering timed out after {timeout}s") from e
+    return output
 
 
 def encode_thumbnail_webp(
@@ -157,8 +135,6 @@ def encode_thumbnail_webp(
     """
     Flattens alpha onto white, undoes supersampling, shrinks to fit and saves as WebP.
     """
-    from PIL import Image
-
     try:
         with Image.open(png_path) as im:
             if im.mode in ("RGBA", "LA"):
@@ -167,70 +143,57 @@ def encode_thumbnail_webp(
             else:
                 flattened = im.convert("RGB")
 
-        # One resize avoids a second, softer pass: undo the supersample and
-        # clamp to the bounds together, never enlarging
-        scale = min(
-            1 / supersample,
-            _THUMBNAIL_MAX_WIDTH / flattened.width,
-            _THUMBNAIL_MAX_HEIGHT / flattened.height,
-        )
-        if scale < 1:
-            flattened = flattened.resize(
-                (
-                    max(1, round(flattened.width * scale)),
-                    max(1, round(flattened.height * scale)),
-                ),
-                Image.Resampling.LANCZOS,
-            )
-
-        flattened.save(out_path, format="WEBP")
+        _save_thumbnail(flattened, out_path, supersample)
     except (OSError, Image.DecompressionBombError) as e:
         raise ParseError(f"Unable to encode thumbnail from {png_path}") from e
 
 
-def _compute_thumbnail_dpi(in_path: Path, logging_group=None) -> tuple[float, int]:
-    """
-    Returns (dpi, supersample). Unknown geometry is not supersampled, since
-    the render size cannot be bounded.
-
-    The DPI is left fractional rather than floored at 1, so an oversized page
-    still renders at about the thumbnail size instead of an unbounded raster.
-    pdftoppm rounds pixel dimensions up, so the render is never short of the
-    target; the shrink-only clamp in encode_thumbnail_webp trims any excess.
-    """
-    from paperless.parsers.utils import get_pdf_first_page_size_points
-
-    size = get_pdf_first_page_size_points(in_path)
-    if size is None:
-        logger.debug(
-            "Could not read PDF page size, using fallback DPI",
-            extra={"group": logging_group},
+def _save_thumbnail(image: Image.Image, out_path: Path, supersample: int) -> None:
+    # Undo supersampling and clamp to the bounds in a single resize.
+    scale = min(
+        1 / supersample,
+        _THUMBNAIL_MAX_WIDTH / image.width,
+        _THUMBNAIL_MAX_HEIGHT / image.height,
+    )
+    if scale < 1:
+        image = image.resize(
+            (
+                max(1, round(image.width * scale)),
+                max(1, round(image.height * scale)),
+            ),
+            Image.Resampling.LANCZOS,
         )
-        return _THUMBNAIL_FALLBACK_DPI, 1
+    image.save(out_path, format="WEBP")
 
-    width_pts, height_pts = size
-    dpi_for_width = _THUMBNAIL_MAX_WIDTH * 72 / width_pts
-    dpi_for_height = _THUMBNAIL_MAX_HEIGHT * 72 / height_pts
-    return (
-        min(_THUMBNAIL_MAX_DPI, dpi_for_width, dpi_for_height),
-        _THUMBNAIL_SUPERSAMPLE,
+
+def _thumbnail_dpi(width_pts: float, height_pts: float) -> float:
+    return min(
+        _THUMBNAIL_MAX_DPI,
+        _THUMBNAIL_MAX_WIDTH * 72 / width_pts,
+        _THUMBNAIL_MAX_HEIGHT * 72 / height_pts,
     )
 
 
-def _render_pdf_thumbnail(
-    in_path: Path,
-    png_stem: Path,
-    out_path: Path,
-    logging_group=None,
-) -> None:
-    dpi, supersample = _compute_thumbnail_dpi(in_path, logging_group=logging_group)
-    png_path = rasterize_pdf_page(
-        in_path,
-        png_stem,
-        dpi=dpi * supersample,
-        logging_group=logging_group,
-    )
-    encode_thumbnail_webp(png_path, out_path, supersample=supersample)
+def _render_pdfium_thumbnail(in_path: Path, out_path: Path) -> None:
+    import pypdfium2
+    from ocrmypdf.builtin_plugins.pypdfium import _pdfium_lock
+
+    try:
+        with _pdfium_lock, pypdfium2.PdfDocument(in_path) as pdf:
+            pdf.init_forms()
+            if not len(pdf):
+                raise ParseError("PDF has no pages")
+            page = pdf[0]
+            dpi = _thumbnail_dpi(*pdfium.page_size(page))
+            image = pdfium.render_page(page, dpi * _THUMBNAIL_SUPERSAMPLE)
+        _save_thumbnail(image, out_path, _THUMBNAIL_SUPERSAMPLE)
+    except (
+        pypdfium2.PdfiumError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+    ) as e:
+        raise ParseError(f"PDFium thumbnail failed: {e}") from e
 
 
 def _repair_pdf_with_qpdf(in_path: Path, out_path: Path) -> None:
@@ -250,18 +213,17 @@ def make_thumbnail_from_pdf_qpdf_fallback(
     temp_dir: Path,
     logging_group=None,
 ) -> Path:
-    png_stem = temp_dir / "page1_repaired"
     out_path = temp_dir / "convert_qpdf.webp"
     repaired_path = temp_dir / "repaired.pdf"
 
     logger.warning(
-        "Thumbnail generation with pdftoppm failed, attempting qpdf repair and retry.",
+        "Thumbnail generation failed, attempting qpdf repair and retry.",
         extra={"group": logging_group},
     )
 
     try:
         _repair_pdf_with_qpdf(in_path, repaired_path)
-        _render_pdf_thumbnail(repaired_path, png_stem, out_path, logging_group)
+        _render_pdfium_thumbnail(repaired_path, out_path)
         return out_path
 
     except ParseError as e:
@@ -275,23 +237,18 @@ def make_thumbnail_from_pdf_qpdf_fallback(
 
 
 def make_thumbnail_from_pdf(in_path: Path, temp_dir: Path, logging_group=None) -> Path:
-    """
-    The thumbnail of a PDF is just a 500px wide image of the first page.
-    """
-    png_stem: Path = temp_dir / "page1"
-    out_path: Path = temp_dir / "convert.webp"
-
+    """Render the first page in memory, retrying on a repaired copy."""
+    out_path = temp_dir / "convert.webp"
     try:
-        _render_pdf_thumbnail(in_path, png_stem, out_path, logging_group)
+        _render_pdfium_thumbnail(in_path, out_path)
+        return out_path
     except ParseError as e:
-        logger.error(f"Unable to make thumbnail with pdftoppm: {e}")
-        out_path = make_thumbnail_from_pdf_qpdf_fallback(
+        logger.warning("Unable to make PDF thumbnail: %s", e)
+        return make_thumbnail_from_pdf_qpdf_fallback(
             in_path,
             temp_dir,
             logging_group,
         )
-
-    return out_path
 
 
 class ParseError(Exception):

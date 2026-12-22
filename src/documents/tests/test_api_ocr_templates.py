@@ -2168,7 +2168,7 @@ class TestDocumentPageImage:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         mock_render.assert_not_called()
 
-    def test_serves_image_documents_without_running_poppler(
+    def test_serves_image_documents_without_rendering_pdf(
         self,
         preview_client: APIClient,
         preview_user: User,
@@ -2273,7 +2273,7 @@ class TestDocumentPageImage:
             - 404 is returned without leaking the renderer's error message
         """
         mock_render.side_effect = ParseError(
-            "pdftoppm failed at /sensitive/server/path",
+            "PDF rendering failed at /sensitive/server/path",
         )
 
         response = preview_client.get(preview_url(preview_document))

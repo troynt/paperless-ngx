@@ -944,7 +944,7 @@ parsing documents.
 modes are available:
 
     -   `auto` (default): Paperless detects whether a document already
-        has embedded text via pdftotext. If sufficient text is found,
+        has embedded text via PDFium. If sufficient text is found,
         OCR is skipped for that document (`--skip-text`). If no text is
         present, OCR runs normally. This is the safest option for mixed
         document collections.
@@ -966,7 +966,7 @@ modes are available:
         in.
 
     -   `off`: Paperless never invokes the OCR engine. For PDFs, text
-        is extracted via pdftotext only. For image documents, text will
+        is extracted via PDFium only. For image documents, text will
         be empty. Archive file generation still works via format
         conversion (no Tesseract or Ghostscript required).
 

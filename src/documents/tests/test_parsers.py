@@ -3,6 +3,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pikepdf
+import pypdfium2
 import pytest
 from PIL import Image
 from pytest_django.fixtures import Settings
@@ -10,7 +11,8 @@ from pytest_mock import MockerFixture
 
 from documents.parsers import PageImageFormat
 from documents.parsers import ParseError
-from documents.parsers import _compute_thumbnail_dpi
+from documents.parsers import _render_pdfium_thumbnail
+from documents.parsers import _thumbnail_dpi
 from documents.parsers import encode_thumbnail_webp
 from documents.parsers import get_default_file_extension
 from documents.parsers import get_default_thumbnail
@@ -137,47 +139,32 @@ class TestComputeThumbnailDpi:
     @pytest.mark.parametrize(
         ("size", "expected"),
         [
-            pytest.param((612.0, 792.0), (500 * 72 / 612, 2), id="letter-width-bound"),
+            pytest.param((612.0, 792.0), 500 * 72 / 612, id="letter-width-bound"),
             pytest.param(
                 (792.0, 612.0),
-                (500 * 72 / 792, 2),
+                500 * 72 / 792,
                 id="landscape-width-bound",
             ),
             pytest.param(
                 (612.0, 100000.0),
-                (5000 * 72 / 100000, 2),
+                5000 * 72 / 100000,
                 id="tall-strip-height-bound",
             ),
-            pytest.param((200.0, 300.0), (180, 2), id="small-page-width-bound"),
-            pytest.param((72.0, 72.0), (300, 2), id="tiny-page-capped-at-300"),
+            pytest.param((200.0, 300.0), 180, id="small-page-width-bound"),
+            pytest.param((72.0, 72.0), 300, id="tiny-page-capped-at-300"),
             pytest.param(
                 (1000000.0, 1000000.0),
-                (500 * 72 / 1000000, 2),
+                500 * 72 / 1000000,
                 id="huge-page-fractional",
             ),
-            pytest.param(None, (150, 1), id="unreadable-geometry-fallback"),
         ],
     )
     def test_dpi_from_page_size(
         self,
-        mocker: MockerFixture,
-        tmp_path: Path,
-        size: tuple[float, float] | None,
-        expected: tuple[float, int],
+        size: tuple[float, float],
+        expected: float,
     ) -> None:
-        """
-        GIVEN:
-            - A first page of the given size, or unreadable geometry
-        WHEN:
-            - The thumbnail DPI is computed
-        THEN:
-            - The expected DPI and supersample factor are returned
-        """
-        mocker.patch(
-            "paperless.parsers.utils.get_pdf_first_page_size_points",
-            return_value=size,
-        )
-        assert _compute_thumbnail_dpi(tmp_path / "doc.pdf") == pytest.approx(expected)
+        assert _thumbnail_dpi(*size) == pytest.approx(expected)
 
 
 class TestMakeThumbnailFromPdf:
@@ -194,46 +181,45 @@ class TestMakeThumbnailFromPdf:
         pdf.save(path, object_stream_mode=pikepdf.ObjectStreamMode.disable)
         return path
 
-    @pytest.mark.parametrize(
-        ("size", "expected_dpi", "expected_supersample"),
-        [
-            pytest.param(
-                (612.0, 792.0),
-                2 * 500 * 72 / 612,
-                2,
-                id="known-geometry-2x",
-            ),
-            pytest.param(None, 150, 1, id="unreadable-geometry-plain-fallback"),
-        ],
-    )
-    def test_render_dpi_requested(
+    def test_pdfium_renders_rotated_crop_in_memory(
         self,
-        mocker: MockerFixture,
         tmp_path: Path,
         work_dir: Path,
-        size: tuple[float, float] | None,
-        expected_dpi: float,
-        expected_supersample: int,
+        mocker: MockerFixture,
     ) -> None:
-        """
-        GIVEN:
-            - Readable or unreadable page geometry
-        WHEN:
-            - A thumbnail is made
-        THEN:
-            - Rasterize and encode get the matching DPI and supersample factor
-        """
-        mocker.patch(
-            "paperless.parsers.utils.get_pdf_first_page_size_points",
-            return_value=size,
+        path = tmp_path / "rotated.pdf"
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(600, 800))
+            page.CropBox = [100, 100, 300, 500]
+            page.Rotate = 90
+            page.Contents = pdf.make_stream(b"0 g 100 100 200 200 re f")
+            pdf.save(path)
+
+        process = mocker.patch("documents.parsers.run_subprocess")
+        thumb = make_thumbnail_from_pdf(path, work_dir)
+
+        process.assert_not_called()
+        assert list(work_dir.iterdir()) == [thumb]
+        with Image.open(thumb) as im:
+            assert im.format == "WEBP"
+            assert im.size == (500, 250)
+            assert im.getpixel((125, 125))[0] < 10
+            assert im.getpixel((375, 125))[0] > 245
+
+    def test_native_render_error_becomes_parse_error(
+        self,
+        tmp_path: Path,
+        work_dir: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        path = self._write_blank_pdf(tmp_path / "in.pdf")
+        mocker.patch.object(
+            pypdfium2.PdfPage,
+            "render",
+            side_effect=pypdfium2.PdfiumError("Cannot render page"),
         )
-        rasterize = mocker.patch("documents.parsers.rasterize_pdf_page")
-        encode = mocker.patch("documents.parsers.encode_thumbnail_webp")
-
-        make_thumbnail_from_pdf(tmp_path / "in.pdf", work_dir)
-
-        assert rasterize.call_args.kwargs["dpi"] == pytest.approx(expected_dpi)
-        assert encode.call_args.kwargs["supersample"] == expected_supersample
+        with pytest.raises(ParseError, match="Cannot render page"):
+            _render_pdfium_thumbnail(path, work_dir / "out.webp")
 
     @pytest.mark.parametrize(
         ("page_size", "expected_width"),
@@ -272,7 +258,7 @@ class TestMakeThumbnailFromPdf:
     @classmethod
     def _write_pdf_without_xref(cls, path: Path) -> Path:
         """
-        Cuts off the xref and trailer, which pdftoppm cannot recover from but qpdf can.
+        Cut off the xref and trailer to exercise qpdf recovery.
         """
         cls._write_blank_pdf(path)
         data = path.read_bytes()
@@ -281,6 +267,7 @@ class TestMakeThumbnailFromPdf:
 
     def test_qpdf_repair_produces_real_thumbnail(
         self,
+        mocker: MockerFixture,
         tmp_path: Path,
         work_dir: Path,
     ) -> None:
@@ -296,8 +283,13 @@ class TestMakeThumbnailFromPdf:
         pdf_path = self._write_pdf_without_xref(tmp_path / "broken.pdf")
         original_bytes = pdf_path.read_bytes()
 
-        with pytest.raises(ParseError):
-            rasterize_pdf_page(pdf_path, work_dir / "probe", dpi=50)
+        # PDFium can recover some missing xrefs without external repair.
+        def fail_original(source: Path, output: Path) -> None:
+            if source == pdf_path:
+                raise ParseError("Broken xref")
+            _render_pdfium_thumbnail(source, output)
+
+        mocker.patch("documents.parsers._render_pdfium_thumbnail", fail_original)
 
         thumb = make_thumbnail_from_pdf(pdf_path, work_dir)
 
@@ -330,8 +322,8 @@ class TestMakeThumbnailFromPdf:
             - A copy of the default thumbnail is returned
         """
         mocker.patch(
-            "documents.parsers.rasterize_pdf_page",
-            side_effect=ParseError("Does not compute."),
+            "documents.parsers._render_pdfium_thumbnail",
+            side_effect=ParseError,
         )
         if qpdf_error is not None:
             mocker.patch("documents.parsers.run_subprocess", side_effect=qpdf_error)
@@ -493,7 +485,7 @@ class TestRasterizePdfPage:
 
         assert not out_path.exists()
 
-    def test_timeout_and_resolution_are_passed_to_pdftoppm(
+    def test_timeout_and_resolution_are_passed_to_renderer(
         self,
         tmp_path: Path,
         mocker: MockerFixture,
@@ -505,7 +497,7 @@ class TestRasterizePdfPage:
             - Page 4 is rasterized at a non-72 dpi with a timeout
         THEN:
             - The timeout reaches the runner
-            - The resolution is passed to pdftoppm
+            - The resolution is passed to the renderer
         """
         run = mocker.patch("documents.parsers.run_subprocess")
 
@@ -518,7 +510,7 @@ class TestRasterizePdfPage:
         )
 
         args = run.call_args.args[0]
-        assert args[args.index("-r") + 1] == "150"
+        assert args[-3:-1] == ["4", "150"]
         assert run.call_args.kwargs["timeout"] == 12
 
     def test_timeout_raises_parse_error(
@@ -536,7 +528,7 @@ class TestRasterizePdfPage:
         """
         mocker.patch(
             "documents.parsers.run_subprocess",
-            side_effect=subprocess.TimeoutExpired(["pdftoppm"], 5),
+            side_effect=subprocess.TimeoutExpired(["renderer"], 5),
         )
 
         with pytest.raises(ParseError, match="timed out"):
