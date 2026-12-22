@@ -79,6 +79,14 @@ class TestApiSchema(APITestCase):
             self.assertIn(action_method, advertised_methods)
 
 
+class TestSynonymSchema:
+    @pytest.mark.parametrize("component", ["Correspondent", "DocumentType", "Tag"])
+    def test_synonyms_are_string_arrays(self, api_schema, component) -> None:
+        props = api_schema["components"]["schemas"][component]["properties"]
+        assert props["synonyms"]["type"] == "array"
+        assert props["synonyms"]["items"]["type"] == "string"
+
+
 class TestDocumentUploadSchema:
     def test_metadata_fields_are_integer_ids(self, api_schema) -> None:
         op = api_schema["paths"]["/api/documents/post_document/"]["post"]

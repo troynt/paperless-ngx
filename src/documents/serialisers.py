@@ -557,8 +557,13 @@ class SynonymChangeSerializer(serializers.Serializer):
         return attrs
 
 
+@extend_schema_field(str)
+class SynonymNameField(serializers.SlugRelatedField):
+    pass
+
+
 class MergeableModelSerializer(MatchingModelSerializer, OwnedObjectSerializer):
-    synonyms = serializers.SlugRelatedField(
+    synonyms = SynonymNameField(
         source="synonym_items",
         slug_field="name",
         many=True,
