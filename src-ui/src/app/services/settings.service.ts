@@ -333,12 +333,16 @@ export class SettingsService {
   readonly hiddenSidebarItems = this.getSignal<HideableSidebarItemID[]>(
     SETTINGS_KEYS.SIDEBAR_HIDDEN_ITEMS
   )
+  readonly updateCheckingAvailable = this.getSignal<boolean>(
+    SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE
+  )
 
   /**
    * The last version the user saw release notes for, if the running
    * version is newer, or null.
    */
   readonly unseenReleasesSince = computed<string | null>(() => {
+    if (!this.updateCheckingAvailable()) return null
     this.settingsVersion()
     const currentVersion = this.get(SETTINGS_KEYS.VERSION)
     const lastSeen = this.get(SETTINGS_KEYS.WHATS_NEW_LAST_SEEN_VERSION)
@@ -403,7 +407,7 @@ export class SettingsService {
           uisettings.permissions,
           this.currentUser()
         )
-        this.maybeSeedLastSeenVersion()
+        if (this.updateCheckingAvailable()) this.maybeSeedLastSeenVersion()
 
         this.initializeDisplayFields()
       })
@@ -708,6 +712,7 @@ export class SettingsService {
     }
 
     if (
+      this.updateCheckingAvailable() &&
       !this.settingIsSet(SETTINGS_KEYS.UPDATE_CHECKING_ENABLED) &&
       this.get(SETTINGS_KEYS.UPDATE_CHECKING_BACKEND_SETTING) != 'default'
     ) {

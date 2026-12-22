@@ -1,6 +1,6 @@
-# Docker Compose file for running paperless from the Docker Hub.
+# Docker Compose for troynt/paperless-ngx from GitHub Container Registry.
 # This file contains everything paperless needs to run.
-# Paperless supports amd64, arm and arm64 hardware.
+# The fork's image supports linux/amd64 and linux/arm64.
 #
 # All compose files of paperless configure paperless in the following way:
 #
@@ -41,7 +41,7 @@ services:
       POSTGRES_USER: paperless
       POSTGRES_PASSWORD: paperless
   webserver:
-    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    image: ghcr.io/troynt/paperless-ngx:latest
     restart: unless-stopped
     depends_on:
       - db

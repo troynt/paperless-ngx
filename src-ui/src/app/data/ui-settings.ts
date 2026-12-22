@@ -73,6 +73,7 @@ export const SETTINGS_KEYS = {
   SIDEBAR_HIDDEN_ITEMS: 'general-settings:sidebar:hidden-items',
   ATTRIBUTES_SECTIONS_COLLAPSED:
     'general-settings:attributes-sections-collapsed',
+  UPDATE_CHECKING_AVAILABLE: 'general-settings:update-checking:available',
   UPDATE_CHECKING_ENABLED: 'general-settings:update-checking:enabled',
   UPDATE_CHECKING_BACKEND_SETTING:
     'general-settings:update-checking:backend-setting',
@@ -215,6 +216,11 @@ export const SETTINGS: UiSetting[] = [
     key: SETTINGS_KEYS.AUDITLOG_ENABLED,
     type: 'boolean',
     default: true,
+  },
+  {
+    key: SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE,
+    type: 'boolean',
+    default: false,
   },
   {
     key: SETTINGS_KEYS.UPDATE_CHECKING_ENABLED,

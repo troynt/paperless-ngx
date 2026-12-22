@@ -1086,6 +1086,8 @@ IGNORE_DATES: set[datetime.date] = set()
 if os.getenv("PAPERLESS_IGNORE_DATES") is not None:
     IGNORE_DATES = parse_ignore_dates(os.getenv("PAPERLESS_IGNORE_DATES"), DATE_ORDER)
 
+# This fork publishes container builds, not the upstream releases the checker tracks.
+UPDATE_CHECKING_AVAILABLE = False
 ENABLE_UPDATE_CHECK = os.getenv("PAPERLESS_ENABLE_UPDATE_CHECK", "default")
 if ENABLE_UPDATE_CHECK != "default":
     ENABLE_UPDATE_CHECK = get_bool_from_env("PAPERLESS_ENABLE_UPDATE_CHECK")

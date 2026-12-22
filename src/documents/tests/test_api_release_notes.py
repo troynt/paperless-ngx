@@ -2,6 +2,7 @@ from unittest import mock
 
 import pytest
 from django.core.cache import cache
+from django.test import override_settings
 from pytest_httpx import HTTPXMock
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -46,8 +47,11 @@ OLDER = f"{version.__version__[0]}.{version.__version__[1] - 2}.0"
 class TestApiReleaseNotes:
     ENDPOINT = "/api/release_notes/"
 
-    def setup_method(self) -> None:
+    @pytest.fixture(autouse=True)
+    def enable_checks(self):
         cache.clear()
+        with override_settings(UPDATE_CHECKING_AVAILABLE=True):
+            yield
 
     @pytest.fixture
     def releases(self, httpx_mock: HTTPXMock) -> HTTPXMock:

@@ -2904,12 +2904,9 @@ class UiSettingsViewSerializer(serializers.ModelSerializer[UiSettings]):
         ]
 
     def validate_settings(self, settings):
-        # we never save update checking backend setting
         if "update_checking" in settings:
-            try:
-                settings["update_checking"].pop("backend_setting")
-            except KeyError:
-                pass
+            settings["update_checking"].pop("backend_setting", None)
+            settings["update_checking"].pop("available", None)
         return settings
 
     def create(self, validated_data):

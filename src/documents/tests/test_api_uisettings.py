@@ -56,6 +56,7 @@ class TestApiUiSettings(DirectoriesMixin, APITestCase):
                 "auditlog_enabled": True,
                 "trash_delay": 30,
                 "update_checking": {
+                    "available": False,
                     "backend_setting": "default",
                 },
                 "email_enabled": False,
@@ -66,6 +67,18 @@ class TestApiUiSettings(DirectoriesMixin, APITestCase):
                 },
             },
         )
+
+    @override_settings(ENABLE_UPDATE_CHECK=True)
+    def test_update_checking_cannot_be_enabled_by_user_or_legacy_setting(self) -> None:
+        self.client.post(
+            self.ENDPOINT,
+            {"settings": {"update_checking": {"available": True, "enabled": True}}},
+            format="json",
+        )
+        response = self.client.get(self.ENDPOINT)
+        checking = response.data["settings"]["update_checking"]
+        self.assertFalse(checking["available"])
+        self.assertTrue(checking["enabled"])
 
     def test_api_set_ui_settings(self) -> None:
         settings = {

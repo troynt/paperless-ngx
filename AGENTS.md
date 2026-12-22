@@ -4,15 +4,16 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before working on this repository, espec
 
 ## Contribution boundaries
 
-Check the destination repository before preparing a pull request. In PR descriptions, issues, comments and handoffs, clearly disclose what AI generated or changed, including code, tests, documentation and the PR description itself.
+Check the destination repository before preparing a pull request.
 
 ### This fork (`troynt/paperless-ngx`)
 
-- Target `main` for all changes. The [fork's AI policy](CONTRIBUTING.md#this-fork) accepts AI-generated contributions and PRs opened by agents at the user's request.
+- Target `main` for all changes. The [fork's AI policy](CONTRIBUTING.md#this-fork) accepts AI-generated contributions and PRs opened by agents at the user's request without requiring AI disclosure.
 - Before merging, a human must review the changes, verify the results and take responsibility for the contribution.
 
 ### Upstream (`paperless-ngx/paperless-ngx`)
 
+- In PR descriptions, issues, comments and handoffs, clearly disclose what AI generated or changed, including code, tests, documentation and the PR description itself.
 - Follow the [upstream AI policy](CONTRIBUTING.md#upstream-paperless-ngx). Do not open or submit upstream PRs, including on behalf of a human. A human contributor must personally review, verify and submit the work.
 - Upstream does not accept PRs that are entirely or mostly AI-derived. Human submission and disclosure do not override this rule.
 - Base upstream functional changes on `dev`; documentation-only changes may target `main`.

@@ -1,99 +1,50 @@
-[![ci](https://github.com/paperless-ngx/paperless-ngx/workflows/ci/badge.svg)](https://github.com/paperless-ngx/paperless-ngx/actions)
-[![Crowdin](https://badges.crowdin.net/paperless-ngx/localized.svg)](https://crowdin.com/project/paperless-ngx)
-[![Documentation Status](https://img.shields.io/github/deployments/paperless-ngx/paperless-ngx/github-pages?label=docs)](https://docs.paperless-ngx.com)
-[![codecov](https://codecov.io/gh/paperless-ngx/paperless-ngx/branch/main/graph/badge.svg?token=VK6OUPJ3TY)](https://codecov.io/gh/paperless-ngx/paperless-ngx)
-[![Chat on Matrix](https://matrix.to/img/matrix-badge.svg)](https://matrix.to/#/%23paperlessngx%3Amatrix.org)
-[![demo](https://cronitor.io/badges/ve7ItY/production/W5E_B9jkelG9ZbDiNHUPQEVH3MY.svg)](https://demo.paperless-ngx.com)
+# Troy's Paperless-ngx Fork
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/paperless-ngx/paperless-ngx/blob/main/docs/assets/logo_full_white.png" width="50%">
-    <source media="(prefers-color-scheme: light)" srcset="https://github.com/paperless-ngx/paperless-ngx/blob/main/docs/assets/logo_full_black.png" width="50%">
-    <img src="https://github.com/paperless-ngx/paperless-ngx/blob/main/docs/assets/logo_full_black.png" width="50%">
-  </picture>
-</p>
+**[troynt/paperless-ngx](https://github.com/troynt/paperless-ngx)** is an independent fork of
+[Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx), a self-hosted document archive.
 
-<!-- omit in toc -->
+Looking for the official project? Use the [upstream releases](https://github.com/paperless-ngx/paperless-ngx/releases)
+and [official documentation](https://docs.paperless-ngx.com/).
 
-# Paperless-ngx
+## Why fork?
 
-Paperless-ngx is a document management system that transforms your physical documents into a searchable online archive so you can keep, well, _less paper_.
+Performance is the priority. Small fixes add up when a query runs for every
+document in a list or a background job wakes up regularly with nothing to do.
 
-Paperless-ngx is the official successor to the original [Paperless](https://github.com/the-paperless-project/paperless) & [Paperless-ng](https://github.com/jonaswinkler/paperless-ng) projects and is designed to distribute the responsibility of advancing and supporting the project among a team of people. [Consider joining us!](#community-support)
+This fork also takes a lighter approach to contributions than upstream.
+**Improvements don't need a prior issue or discussion.** Open a pull request
+directly, explain what changed and share how you checked it.
 
-Thanks to the generous folks at [Fyra Stack](https://fyrastack.com), a demo is available at [demo.paperless-ngx.com](https://demo.paperless-ngx.com) using login `demo` / `demo`. _Note: demo content is reset frequently and confidential information should not be uploaded._
+## What this fork adds
 
-- [Features](#features)
-- [Getting started](#getting-started)
-- [Contributing](#contributing)
-  - [Community Support](#community-support)
-  - [Translation](#translation)
-  - [Feature Requests](#feature-requests)
-  - [Bugs](#bugs)
-- [Related Projects](#related-projects)
-- [Important Note](#important-note)
+These changes are relative to the [upstream v3.6.3 code this fork builds on](https://github.com/paperless-ngx/paperless-ngx/tree/37537671a24f47a4aba01801cea4b786d9a6337d).
 
-<p align="right">Demo hosting provided by:<br/>
-  <a href="https://fyrastack.com">
-    <img src="docs/assets/sponsors/fyra-stack.svg" alt="" width="28px" align="absmiddle"> Fyra Stack
-  </a>
-</p>
+| Area                      | What changes                                                                                                                                                           |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tags                      | The web app loads document counts on demand. API clients can [skip counts or fetch them separately](docs/api.md#tag-document-counts).                                  |
+| Document lists and search | Requests such as `GET /api/documents/?fields=id` skip database queries for unrequested tags, notes, custom fields and versions.                                        |
+| Background jobs           | The scheduler skips mail, workflow, classifier and AI jobs when there's no work configured. Tantivy handles index merging without a separate scheduled job.            |
+| PDFs                      | PDFium replaces Poppler for embedded text extraction and rendering. See the [PDF benchmarks](docs/development.md#benchmarking-pdf-processing).                         |
+| Packaging                 | The Docker image deduplicates frontend files. Source installations require Python 3.14, matching the image.                                                            |
+| Metadata                  | [Merge duplicate tags, correspondents and document types](docs/usage.md#merging-duplicates) and keep old names and IDs as [synonyms](docs/usage.md#managing-synonyms). |
 
-# Features
+## Run this fork
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/assets/screenshots/documents-smallcards-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/assets/screenshots/documents-smallcards.png">
-  <img src="https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/assets/screenshots/documents-smallcards.png">
-</picture>
+Use the [Docker Compose guide](docs/setup.md#docker-compose-install-docker) or
+[this fork's installer](install-paperless-ngx.sh). Both use the [fork's Compose templates](docker/compose).
+If you're switching from upstream, change `services.webserver.image` in your existing Compose file to:
 
-A full list of [features](https://docs.paperless-ngx.com/#features) and [screenshots](https://docs.paperless-ngx.com/#screenshots) are available in the [documentation](https://docs.paperless-ngx.com/).
-
-# Getting started
-
-The easiest way to deploy paperless is `docker compose`. The files in the [`/docker/compose` directory](https://github.com/paperless-ngx/paperless-ngx/tree/main/docker/compose) are configured to pull the image from the GitHub container registry.
-
-If you'd like to jump right in, you can configure a `docker compose` environment with our install script:
-
-```bash
-bash -c "$(curl -L https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/install-paperless-ngx.sh)"
+```yaml
+image: ghcr.io/troynt/paperless-ngx:latest
 ```
 
-More details and step-by-step guides for alternative installation methods can be found in [the documentation](https://docs.paperless-ngx.com/setup/#installation).
+`latest` is the most recent [manual build of `main`](https://github.com/troynt/paperless-ngx/actions/workflows/ci-docker.yml), not every commit.
+To pin a build, replace `latest` with its full commit SHA. Look for `#performance` next to the version in the web interface.
 
-Migrating from Paperless-ng is easy, just drop in the new docker image! See the [documentation on migrating](https://docs.paperless-ngx.com/setup/#migrating-to-paperless-ngx) for more details.
+> **Back up your database and documents before switching an existing installation.**
+> Paperless-ngx stores documents unencrypted on disk. Use a trusted host and keep regular [backups](docs/administration.md#making-backups-backup).
 
-<!-- omit in toc -->
+## Contributing
 
-### Documentation
-
-The documentation for Paperless-ngx is available at [https://docs.paperless-ngx.com](https://docs.paperless-ngx.com/).
-
-# Contributing
-
-If you feel like contributing to the project, please do! Bug fixes, enhancements, visual fixes etc. are always welcome. If you want to implement something big: Please start a discussion about that! The [documentation](https://docs.paperless-ngx.com/development/) has some basic information on how to get started.
-
-## Community Support
-
-People interested in continuing the work on paperless-ngx are encouraged to reach out here on github and in the [Matrix Room](https://matrix.to/#/#paperless:matrix.org). If you would like to contribute to the project on an ongoing basis there are multiple [teams](https://github.com/orgs/paperless-ngx/people) (frontend, ci/cd, etc) that could use your help so please reach out!
-
-## Translation
-
-Paperless-ngx is available in many languages that are coordinated on Crowdin. If you want to help out by translating paperless-ngx into your language, please head over to https://crowdin.com/project/paperless-ngx, and thank you! More details can be found in [CONTRIBUTING.md](https://github.com/paperless-ngx/paperless-ngx/blob/main/CONTRIBUTING.md#translating-paperless-ngx).
-
-## Feature Requests
-
-Feature requests can be submitted via [GitHub Discussions](https://github.com/paperless-ngx/paperless-ngx/discussions/categories/feature-requests), you can search for existing ideas, add your own and vote for the ones you care about.
-
-## Bugs
-
-For bugs please [open an issue](https://github.com/paperless-ngx/paperless-ngx/issues) or [start a discussion](https://github.com/paperless-ngx/paperless-ngx/discussions) if you have questions.
-
-# Related Projects
-
-Please see [the wiki](https://github.com/paperless-ngx/paperless-ngx/wiki/Related-Projects) for a user-maintained list of related projects and software that is compatible with Paperless-ngx.
-
-# Important Note
-
-> Document scanners are typically used to scan sensitive documents like your social insurance number, tax records, invoices, etc. **Paperless-ngx should never be run on an untrusted host** because information is stored in clear text without encryption. No guarantees are made regarding security (but we do try!) and you use the app at your own risk.
-> **The safest way to run Paperless-ngx is on a local server in your own home with backups in place**.
+Target `main` in **troynt/paperless-ngx** and follow the [fork's contribution guidelines](CONTRIBUTING.md).
+Please report bugs upstream only if you can reproduce them on an official build.

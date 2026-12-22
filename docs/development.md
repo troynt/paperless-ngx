@@ -3,19 +3,10 @@
 This section describes the steps you need to take to start development
 on Paperless-ngx.
 
-Check out the source from GitHub. The repository is organized in the
-following way:
+For [troynt/paperless-ngx](https://github.com/troynt/paperless-ngx), start
+from `main` and target `main` for pull requests. `dev` mirrors upstream.
 
-- `main` always represents the latest release and will only see
-  changes when a new release is made.
-- `dev` contains the code that will be in the next release.
-- `feature-X` contains bigger changes that will be in some release, but
-  not necessarily the next one.
-
-When making functional changes to Paperless-ngx, _always_ make your changes
-on the `dev` branch.
-
-Apart from that, the folder structure is as follows:
+The repository is organized as follows:
 
 - `docs/` - Documentation.
 - `src-ui/` - Code of the front end.
@@ -26,15 +17,8 @@ Apart from that, the folder structure is as follows:
 
 ## Contributing to Paperless-ngx
 
-Maybe you've been using Paperless-ngx for a while and want to add a feature
-or two, or maybe you've come across a bug that you have some ideas how
-to solve. The beauty of open source software is that you can see what's
-wrong and help to get it fixed for everyone!
-
-Before contributing please review our [code of
-conduct](https://github.com/paperless-ngx/paperless-ngx/blob/main/CODE_OF_CONDUCT.md)
-and other important information in the [contributing
-guidelines](https://github.com/paperless-ngx/paperless-ngx/blob/main/CONTRIBUTING.md).
+See the fork's [contributing guidelines](https://github.com/troynt/paperless-ngx/blob/main/CONTRIBUTING.md)
+and [code of conduct](https://github.com/troynt/paperless-ngx/blob/main/CODE_OF_CONDUCT.md).
 
 ## Code formatting with pre-commit hooks
 

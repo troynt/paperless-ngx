@@ -207,6 +207,14 @@ describe('SettingsComponent', () => {
     fixture.detectChanges()
   }
 
+  it('hides update checking unless the server supports it', () => {
+    completeSetup()
+    expect(fixture.nativeElement.querySelector('#update-checking')).toBeNull()
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
+    fixture.detectChanges()
+    expect(fixture.nativeElement.querySelector('#update-checking')).toBeTruthy()
+  })
+
   it('supports configuring sidebar items and canceling changes', () => {
     completeSetup()
 

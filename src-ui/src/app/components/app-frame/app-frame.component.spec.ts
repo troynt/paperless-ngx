@@ -324,7 +324,24 @@ describe('AppFrameComponent', () => {
     ).toBe('Reactive title')
   })
 
+  it('links to the fork without checking upstream even with a saved opt-in', () => {
+    settingsService.set(SETTINGS_KEYS.VERSION, '3.5.1')
+    settingsService.set(SETTINGS_KEYS.WHATS_NEW_LAST_SEEN_VERSION, '3.4.2')
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_ENABLED, true)
+    component.ngOnInit()
+    fixture.detectChanges()
+
+    httpTestingController.expectNone(`${environment.apiBaseUrl}remote_version/`)
+    const link = fixture.nativeElement.querySelector(
+      'a[href="https://github.com/troynt/paperless-ngx"]'
+    )
+    expect(link.textContent).toContain('3.5.1')
+    expect(fixture.nativeElement.querySelector('.version-check')).toBeNull()
+    expect(fixture.nativeElement.querySelector('.btn-whats-new')).toBeNull()
+  })
+
   it('should check for update if enabled', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     const updateCheckSpy = jest.spyOn(remoteVersionService, 'checkForUpdates')
     updateCheckSpy.mockImplementation(() => {
       return of({
@@ -340,6 +357,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should check not for update if disabled', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     const updateCheckSpy = jest.spyOn(remoteVersionService, 'checkForUpdates')
     settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_ENABLED, false)
     component.ngOnInit()
@@ -349,6 +367,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should check for update if was disabled and then enabled', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     const updateCheckSpy = jest.spyOn(remoteVersionService, 'checkForUpdates')
     settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_ENABLED, false)
     component.setUpdateChecking(true)
@@ -357,6 +376,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should show error on toggle update checking if store settings fails', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     jest.spyOn(console, 'warn').mockImplementation(() => {})
     const toastSpy = jest.spyOn(toastService, 'showError')
     settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_ENABLED, false)
@@ -721,6 +741,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should show new release pill and mark releases seen on click', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     settingsService.set(SETTINGS_KEYS.VERSION, '3.5.1')
     settingsService.set(SETTINGS_KEYS.WHATS_NEW_LAST_SEEN_VERSION, '3.4.2')
     fixture.detectChanges()
@@ -748,6 +769,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should dismiss new release pill without opening release notes', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     settingsService.set(SETTINGS_KEYS.VERSION, '3.5.1')
     settingsService.set(SETTINGS_KEYS.WHATS_NEW_LAST_SEEN_VERSION, '3.4.2')
     fixture.detectChanges()
@@ -772,6 +794,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should open current release notes from the version without marking seen', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     settingsService.set(SETTINGS_KEYS.VERSION, '3.5.1')
     settingsService.set(SETTINGS_KEYS.WHATS_NEW_LAST_SEEN_VERSION, '3.5.1')
     fixture.detectChanges()
@@ -790,6 +813,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should open available release notes from update available', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     jest
       .spyOn(remoteVersionService, 'checkForUpdates')
       .mockReturnValue(of({ version: '3.6.0', update_available: true }))
@@ -816,6 +840,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should save update checking chosen in the release notes dialog', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     const setUpdateCheckingSpy = jest
       .spyOn(component, 'setUpdateChecking')
       .mockImplementation(() => {})
@@ -829,6 +854,7 @@ describe('AppFrameComponent', () => {
   })
 
   it('should show new release dot instead of documentation in slim sidebar', () => {
+    settingsService.set(SETTINGS_KEYS.UPDATE_CHECKING_AVAILABLE, true)
     settingsService.set(SETTINGS_KEYS.SLIM_SIDEBAR, true)
     settingsService.set(SETTINGS_KEYS.VERSION, '3.5.1')
     settingsService.set(SETTINGS_KEYS.WHATS_NEW_LAST_SEEN_VERSION, '3.4.2')

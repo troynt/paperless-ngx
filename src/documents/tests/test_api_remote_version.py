@@ -1,4 +1,6 @@
+import pytest
 from django.core.cache import cache
+from django.test import override_settings
 from pytest_httpx import HTTPXMock
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -6,11 +8,34 @@ from rest_framework.test import APIClient
 from paperless import version
 
 
+def test_fork_skips_upstream_checks(
+    user_client: APIClient,
+    httpx_mock: HTTPXMock,
+) -> None:
+    response = user_client.get("/api/remote_version/")
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data == {
+        "version": version.__full_version_str__,
+        "update_available": False,
+    }
+    notes = user_client.get("/api/release_notes/")
+    assert notes.status_code == status.HTTP_200_OK
+    assert notes.data == {
+        "version": version.__full_version_str__,
+        "releases": [],
+        "stars": None,
+    }
+    assert not httpx_mock.get_requests()
+
+
 class TestApiRemoteVersion:
     ENDPOINT = "/api/remote_version/"
 
-    def setup_method(self) -> None:
+    @pytest.fixture(autouse=True)
+    def enable_checks(self):
         cache.clear()
+        with override_settings(UPDATE_CHECKING_AVAILABLE=True):
+            yield
 
     def test_remote_version_enabled_no_update_prefix(
         self,
