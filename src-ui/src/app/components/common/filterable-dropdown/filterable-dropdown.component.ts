@@ -867,6 +867,9 @@ export class FilterableDropdownComponent
   opened = new EventEmitter<FilterableDropdownComponent>()
 
   @Output()
+  hovered = new EventEmitter<FilterableDropdownComponent>()
+
+  @Output()
   extraButton = new EventEmitter<ChangedItems>()
 
   get modifierToggleEnabled(): boolean {

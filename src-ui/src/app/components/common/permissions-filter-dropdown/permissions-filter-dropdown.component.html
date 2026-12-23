@@ -1,5 +1,6 @@
-<div class="btn-group w-100" ngbDropdown role="group" (openChange)="onOpenChange($event)">
-  <button class="btn btn-sm" id="dropdown{{title}}" ngbDropdownToggle [ngClass]="isActive ? 'btn-primary' : 'btn-outline-primary'" [disabled]="disabled" [aria-label]="title">
+<div class="btn-group w-100" ngbDropdown role="group" #dropdown="ngbDropdown" (openChange)="$event && loadUsers()">
+  <button class="btn btn-sm" id="dropdown{{title}}" ngbDropdownToggle [ngClass]="isActive ? 'btn-primary' : 'btn-outline-primary'" [disabled]="disabled" [aria-label]="title"
+    (mouseenter)="!disabled && !dropdown.isOpen() && loadUsers()">
     <pngx-bs-icon name="person-fill-lock"></pngx-bs-icon><div class="d-none d-sm-inline ms-1">{{title}}</div>
     <pngx-clearable-badge [selected]="isActive" (cleared)="reset()"></pngx-clearable-badge><span class="visually-hidden">selected</span>
   </button>
@@ -58,7 +59,7 @@
       @if (userOptions.state() === 'error') {
         <div class="list-group-item small text-danger" role="alert">
           <span i18n>Could not load users.</span>
-          <button type="button" class="btn btn-link btn-sm" (click)="onOpenChange(true)" i18n>Retry</button>
+          <button type="button" class="btn btn-link btn-sm" (click)="loadUsers()" i18n>Retry</button>
         </div>
       }
       <button *pngxIfPermissions="{ action: PermissionAction.View, type: PermissionType.User }" class="list-group-item list-group-item-action d-flex align-items-center p-2 border-top-0 border-start-0 border-end-0 border-bottom" role="menuitem" [disabled]="disabled">

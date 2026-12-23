@@ -1304,9 +1304,15 @@ export class FilterEditorComponent
     menu: FilterableDropdownComponent
   ) {
     menu.selectionModel.apply()
-    menu.selectionModel.options.load()
     this.activeFilter = { field, menu }
-    this.countsRequested.emit(this.activeFilter)
+    this.loadFilter(field, menu)
+  }
+
+  loadFilter(field: FilterCountField, menu: FilterableDropdownComponent) {
+    menu.selectionModel.options.load()
+    if (!menu.loadingCounts() && menu.countsPending) {
+      this.countsRequested.emit({ field, menu })
+    }
   }
 
   updateTextFilter(text, updateRules = true) {

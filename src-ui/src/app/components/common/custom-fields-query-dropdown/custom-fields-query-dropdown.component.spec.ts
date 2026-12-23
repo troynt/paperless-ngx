@@ -93,12 +93,15 @@ describe('CustomFieldsQueryDropdownComponent', () => {
     fixture.detectChanges()
   })
 
-  it('loads fields when the dropdown first opens', () => {
+  it('prefetches fields on hover without starting a query', () => {
     expect(customFieldsService.listAll).not.toHaveBeenCalled()
-    component.onOpenChange(true)
+    fixture.nativeElement
+      .querySelector('button')
+      .dispatchEvent(new MouseEvent('mouseenter'))
+    expect(component.dropdown.isOpen()).toBe(false)
+    expect(component.selectionModel.queries).toHaveLength(0)
     expect(component.customFields()).toEqual(customFields)
-    component.onOpenChange(false)
-    component.onOpenChange(true)
+    component.dropdown.open()
     expect(customFieldsService.listAll).toHaveBeenCalledTimes(1)
   })
 

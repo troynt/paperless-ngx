@@ -153,9 +153,8 @@ export class PermissionsFilterDropdownComponent extends ComponentWithPermissions
     (users) => this.users.set(users)
   )
 
-  onOpenChange(open: boolean) {
+  loadUsers() {
     if (
-      open &&
       this.permissionsService.currentUserCan(
         PermissionAction.View,
         PermissionType.User

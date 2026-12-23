@@ -93,7 +93,9 @@ describe('PermissionsFilterDropdownComponent', () => {
   })
 
   it('should describe concrete user filters honestly', () => {
-    component.onOpenChange(true)
+    const toggle = fixture.nativeElement.querySelector('button')
+    toggle.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
     component.selectionModel.ownerFilter.set(OwnerFilterType.SELF)
     component.selectionModel.userID.set(1)
     expect(component.ownerFilterLabel).toEqual('Owned by user1')

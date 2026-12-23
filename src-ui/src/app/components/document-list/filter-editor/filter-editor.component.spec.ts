@@ -2174,7 +2174,7 @@ describe('FilterEditorComponent', () => {
 
   // The rest
 
-  it('shows the filter bar immediately and loads only the opened menu once', () => {
+  it('prefetches only the hovered filter and reuses its pending options on open', () => {
     const pending = new Subject<{ count: number; results: Tag[] }>()
     const load = jest
       .mocked(TestBed.inject(TagService).listAll)
@@ -2186,6 +2186,13 @@ describe('FilterEditorComponent', () => {
     expect(menus).toHaveLength(4)
     expect(load).not.toHaveBeenCalled()
     const menu: FilterableDropdownComponent = menus[0].componentInstance
+    const requested = jest.spyOn(component.countsRequested, 'emit')
+    menus[0].nativeElement
+      .querySelector('button')
+      .dispatchEvent(new MouseEvent('mouseenter'))
+    expect(menu.dropdown.isOpen()).toBe(false)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(requested).toHaveBeenCalledWith({ field: 'tags', menu })
     menu.dropdown.open()
     fixture.detectChanges()
     const status = () => menus[0].nativeElement.querySelector('[role="status"]')

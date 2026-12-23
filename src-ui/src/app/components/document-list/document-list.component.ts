@@ -255,11 +255,16 @@ export class DocumentListComponent
       .getFilterCounts(field)
       .pipe(finalize(() => menu.loadingCounts.set(false)))
       .subscribe({
-        error: (error) =>
+        error: (error) => {
+          if (!menu.dropdown.isOpen()) {
+            console.warn(`Could not prefetch ${field} counts`, error.status)
+            return
+          }
           this.toastService.showError(
             $localize`Error loading document counts`,
             error
-          ),
+          )
+        },
       })
   }
 
