@@ -963,6 +963,7 @@ describe('TasksComponent', () => {
     const progress: WorkflowProgress = {
       state: 'running',
       processed: 40,
+      waiting: 15,
       applied: 12,
       skipped: 2,
       failed: 26,
@@ -1011,6 +1012,7 @@ describe('TasksComponent', () => {
       expect(text).toContain('Skipped: 2')
       expect(text).toContain('Failed: 26')
       expect(text).toContain('Remaining: 60')
+      expect(text).toContain('Waiting for actions: 15')
       expect(text).toContain('Rate: 30 documents/min')
       expect(text).toContain('ETA: 00:02:00')
       expect(text).toContain('Elapsed: 00:01:20')

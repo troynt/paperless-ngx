@@ -627,10 +627,10 @@ Manual runs happen in the background. As with scheduled workflows, the document 
 they finish, so you may need to reload the list to see the results.
 
 For multiple documents, **Tasks** shows one entry for the entire selection. Search by workflow name to find the run.
-Paperless saves the selected IDs in groups of up to 500 and records progress after each document.
-**Applied** means the workflow matched and ran;
-it does not confirm delivery of a separate background action such as a webhook. **Skipped** includes documents
-that did not match the filters or are no longer available.
+Paperless saves the selected IDs in groups of up to 500. Each document counts as processed only once all its
+workflow actions have finished, including automatic retries. **Waiting for actions** counts documents with pending
+AI suggestions or webhook deliveries. These documents are part of **Remaining**. The next group starts after all
+actions in the current group finish. **Skipped** includes documents that did not match the filters or are no longer available.
 
 The person who started the run can view failure details, pause, resume or cancel it from **Tasks**.
 Dismissal leaves unfinished workflows visible so they can be resumed or cancelled.
@@ -643,8 +643,13 @@ can take up to the configured worker timeout plus two minutes. If the worker sto
 next document runs normally. If it stopped during a document, Paperless lists that document as a failure
 because some actions may already have taken effect. The estimated time remaining excludes the recovery wait.
 
-Failed email sends and errors queueing webhooks appear in the failure list. This does not include later delivery
-failures from a webhook that was queued successfully. Review failures before choosing **Retry failed**: retrying
+If a worker stops before it confirms that an action was queued, recovery flags the document for manual review
+instead of sending the action again. Confirmed actions stay pending until their outcome is known, even if the
+result has expired. A missing result alone does not mean an action failed.
+
+If an action fails after its retries or is revoked, the document appears in the failure list.
+Pausing or cancelling does not revoke actions that were already sent to workers.
+Review failures before choosing **Retry failed**: retrying
 runs the whole workflow again, which can repeat emails or webhooks. Failure details remain visible until the
 workflow succeeds on that document. A document that no longer matches the filters stays on the failure list.
 

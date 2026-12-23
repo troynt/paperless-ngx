@@ -1108,6 +1108,23 @@ class WorkflowBatch(models.Model):
         return f"Task {self.task_id}, batch {self.pk} ({self.position}/{len(self.document_ids)})"
 
 
+class WorkflowBatchAction(models.Model):
+    """One deferred action, retained until all actions for its document finish."""
+
+    task_id = models.CharField(max_length=72, primary_key=True)
+    batch = models.ForeignKey(WorkflowBatch, on_delete=models.CASCADE)
+    position = models.PositiveIntegerField()
+    dispatch_confirmed = models.BooleanField()
+    finished = models.BooleanField(default=False)
+    error = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["batch", "position"])]
+
+    def __str__(self) -> str:
+        return f"Batch {self.batch_id}, position {self.position}: {self.task_id}"
+
+
 class WorkflowFailure(models.Model):
     task = models.ForeignKey(PaperlessTask, on_delete=models.CASCADE)
     document_id = models.PositiveBigIntegerField()
