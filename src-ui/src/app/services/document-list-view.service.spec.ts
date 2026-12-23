@@ -207,6 +207,49 @@ describe('DocumentListViewService', () => {
       .flush([])
   })
 
+  it('invalidates hover counts started during pagination when the total changes', () => {
+    const list = documentListViewService
+    jest.spyOn(list, 'saveDocumentListView').mockImplementation(() => {})
+    const url = `${environment.apiBaseUrl}documents/`
+    list.reload()
+    httpTestingController.expectOne((r) => r.url === url).flush(full_results)
+    list.currentPage = 2
+    const page = httpTestingController.expectOne((r) => r.url === url)
+    list.getFilterCounts('tags').subscribe()
+    httpTestingController
+      .expectOne(`${url}filter_counts/?field=tags`)
+      .flush([{ id: 9, document_count: 6 }])
+    list.getFilterCounts('correspondents').subscribe()
+    const pending = httpTestingController.expectOne(
+      `${url}filter_counts/?field=correspondents`
+    )
+
+    page.flush({ count: 5, results: documents.slice(3, 5) })
+    expect(pending.cancelled).toBe(true)
+    expect(list.selectionData()).toEqual({})
+    list.getFilterCounts('tags').subscribe()
+    httpTestingController.expectOne(`${url}filter_counts/?field=tags`).flush([])
+  })
+
+  it('keeps hover counts for a new filter when the old total differs', () => {
+    const list = documentListViewService
+    jest.spyOn(list, 'saveDocumentListView').mockImplementation(() => {})
+    const url = `${environment.apiBaseUrl}documents/`
+    list.reload()
+    httpTestingController.expectOne((r) => r.url === url).flush(full_results)
+    list.setFilterRules(filterRules)
+    list.getFilterCounts('tags').subscribe()
+    const pending = httpTestingController.expectOne(
+      `${url}filter_counts/?field=tags&tags__id__all=9`
+    )
+    httpTestingController
+      .expectOne((r) => r.url === url)
+      .flush({ count: 1, results: documents.slice(0, 1) })
+    const counts = [{ id: 9, document_count: 1 }]
+    pending.flush(counts)
+    expect(list.selectionData()).toEqual({ selected_tags: counts })
+  })
+
   it('cancels obsolete counts on filter changes and retries failed requests', () => {
     const list = documentListViewService
     jest.spyOn(list, 'saveDocumentListView').mockImplementation(() => {})

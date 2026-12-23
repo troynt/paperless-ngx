@@ -387,12 +387,16 @@ export class DocumentListViewService {
 
   reload(onFinish?, updateQueryParams: boolean = true) {
     this.clearFilterCounts()
-    this.loadPage(onFinish, updateQueryParams)
+    // A new query's total isn't comparable to the previous query's.
+    this.loadPage(null, onFinish, updateQueryParams)
   }
 
-  private loadPage(onFinish?, updateQueryParams: boolean = true) {
+  private loadPage(
+    previousCount: number | null = this.activeListViewState.collectionSize,
+    onFinish?,
+    updateQueryParams = true
+  ) {
     this.unsubscribeNotifier.next(true)
-    const reusingCounts = this.countRequests.size > 0
     this.isReloading = true
     this.error = null
     this.markChanged()
@@ -412,9 +416,9 @@ export class DocumentListViewService {
           this.initialized = true
           this.isReloading = false
           if (
-            reusingCounts &&
-            activeListViewState.collectionSize != null &&
-            activeListViewState.collectionSize !== result.count
+            previousCount != null &&
+            previousCount !== result.count &&
+            this.countRequests.size > 0
           ) {
             this.clearFilterCounts()
           }

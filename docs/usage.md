@@ -90,8 +90,9 @@ the first selector gets focus when the options are ready, unless you close
 the menu. Active saved filters also load their labels.
 Tag, correspondent, document type and storage path counts
 reflect all documents matching your current search and filters.
-Changing pages or sorting the list reuses those counts. If you change a
-filter while its menu is open, the counts and item order update in place.
+Changing pages or sorting the list reuses those counts unless the number
+of matching documents changes. If you change a filter while its menu is
+open, the counts and item order update in place.
 
 ### Document Detail
 

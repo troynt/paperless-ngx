@@ -2174,6 +2174,24 @@ describe('FilterEditorComponent', () => {
 
   // The rest
 
+  it('does not prefetch custom fields or users when the editor is disabled', () => {
+    fixture.componentRef.setInput('disabled', true)
+    fixture.detectChanges()
+    const fields = jest.spyOn(TestBed.inject(CustomFieldsService), 'listAll')
+    const users = jest.spyOn(TestBed.inject(UserService), 'listAll')
+    jest.mocked(permissionsService.currentUserCan).mockReturnValue(true)
+    for (const selector of [
+      'pngx-custom-fields-query-dropdown',
+      'pngx-permissions-filter-dropdown',
+    ]) {
+      const toggle = fixture.nativeElement.querySelector(`${selector} button`)
+      toggle.dispatchEvent(new MouseEvent('mouseenter'))
+      expect(toggle.disabled).toBe(true)
+    }
+    expect(fields).not.toHaveBeenCalled()
+    expect(users).not.toHaveBeenCalled()
+  })
+
   it('prefetches only the hovered filter and reuses its pending options on open', () => {
     const pending = new Subject<{ count: number; results: Tag[] }>()
     const load = jest
