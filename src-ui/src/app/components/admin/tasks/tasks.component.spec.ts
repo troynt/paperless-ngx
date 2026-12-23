@@ -15,20 +15,24 @@ import {
 } from '@angular/router'
 import { RouterTestingModule } from '@angular/router/testing'
 import { NgbModal, NgbModalRef, NgbModule } from '@ng-bootstrap/ng-bootstrap'
-import { BehaviorSubject, of, throwError } from 'rxjs'
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs'
 import { routes } from 'src/app/app-routing.module'
+import { BulkOperationProgress } from 'src/app/data/bulk-operation'
 import {
   PaperlessTask,
   PaperlessTaskStatus,
   PaperlessTaskTriggerSource,
   PaperlessTaskType,
+  WorkflowProgress,
 } from 'src/app/data/paperless-task'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
 import { PermissionsGuard } from 'src/app/guards/permissions.guard'
 import { CustomDatePipe } from 'src/app/pipes/custom-date.pipe'
 import { PermissionsService } from 'src/app/services/permissions.service'
+import { SettingsService } from 'src/app/services/settings.service'
 import { TasksService } from 'src/app/services/tasks.service'
 import { ToastService } from 'src/app/services/toast.service'
+import { WebsocketStatusService } from 'src/app/services/websocket-status.service'
 import { environment } from 'src/environments/environment'
 import { ConfirmDialogComponent } from '../../common/confirm-dialog/confirm-dialog.component'
 import { PageHeaderComponent } from '../../common/page-header/page-header.component'
@@ -173,6 +177,7 @@ describe('TasksComponent', () => {
   let httpTestingController: HttpTestingController
   let reloadSpy
   let toastService: ToastService
+  let progressEvents: Subject<BulkOperationProgress>
 
   beforeEach(async () => {
     queryParams = new BehaviorSubject(convertToParamMap({}))
@@ -219,6 +224,10 @@ describe('TasksComponent', () => {
     modalService = TestBed.inject(NgbModal)
     router = TestBed.inject(Router)
     toastService = TestBed.inject(ToastService)
+    progressEvents = new Subject<BulkOperationProgress>()
+    jest
+      .spyOn(TestBed.inject(WebsocketStatusService), 'onBulkOperationProgress')
+      .mockReturnValue(progressEvents)
     fixture = TestBed.createComponent(TasksComponent)
     component = fixture.componentInstance
     jest.useFakeTimers()
@@ -949,6 +958,206 @@ describe('TasksComponent', () => {
       )
     }
   )
+
+  describe('manual batch workflows', () => {
+    const progress: WorkflowProgress = {
+      state: 'running',
+      processed: 40,
+      applied: 12,
+      skipped: 2,
+      failed: 26,
+      elapsed_seconds: 80,
+      updated_at: '2026-02-17T00:00:00Z',
+    }
+    const task: PaperlessTask = {
+      ...tasks[5],
+      owner: 7,
+      task_type: PaperlessTaskType.BulkUpdate,
+      input_data: {
+        operation: 'run_workflow',
+        document_count: 100,
+        workflow_name: 'Review invoices',
+        workflow: 3,
+      },
+      result_data: { progress, other: 'preserved' },
+    }
+    const url = `${environment.apiBaseUrl}tasks/${task.id}/workflow/`
+    const panel = (): HTMLElement =>
+      fixture.nativeElement.querySelector('pngx-workflow-progress')
+    const buttons = () =>
+      Array.from(
+        panel().querySelectorAll<HTMLButtonElement>(
+          'button.btn-outline-primary, button.btn-outline-danger'
+        )
+      )
+
+    beforeEach(() => {
+      TestBed.inject(SettingsService).currentUser.set({
+        id: 7,
+        username: 'owner',
+      })
+      component.pagedTasks.set([task])
+      fixture.detectChanges()
+    })
+
+    it('shows one batch with counts, rate and estimated time remaining', () => {
+      expect(
+        fixture.nativeElement.querySelector('.name-col').textContent
+      ).toContain('Review invoices')
+      const text = panel().textContent
+      expect(text).toContain('Running')
+      expect(text).toContain('40 of 100 processed')
+      expect(text).toContain('Applied: 12')
+      expect(text).toContain('Skipped: 2')
+      expect(text).toContain('Failed: 26')
+      expect(text).toContain('Remaining: 60')
+      expect(text).toContain('Rate: 30 documents/min')
+      expect(text).toContain('ETA: 00:02:00')
+      expect(text).toContain('Elapsed: 00:01:20')
+      expect(text).toContain('Last activity:')
+      expect(
+        panel()
+          .querySelector('[role="progressbar"]')
+          .getAttribute('aria-valuenow')
+      ).toBe('40')
+
+      component.pagedTasks.set([
+        { ...task, input_data: { ...task.input_data, document_count: 1 } },
+      ])
+      fixture.detectChanges()
+      expect(panel()).toBeNull()
+    })
+
+    it('updates only visible matches with auto refresh on and survives an older poll', () => {
+      const next = {
+        ...progress,
+        state: 'paused' as const,
+        updated_at: '2026-02-17T00:01:00Z',
+      }
+      progressEvents.next({ task_id: 'not-visible', progress: next })
+      component.autoRefreshEnabled = false
+      progressEvents.next({ task_id: task.task_id, progress: next })
+      expect(component.pagedTasks()).toEqual([task])
+      component.autoRefreshEnabled = true
+      jest.advanceTimersByTime(5000)
+      progressEvents.next({ task_id: task.task_id, progress: next })
+      flushTaskLists(10, 1, [task])
+      fixture.detectChanges()
+      expect(panel().textContent).toContain('Paused')
+      expect(panel().textContent).toContain('ETA: —')
+      expect(component.pagedTasks()[0]).toEqual({
+        ...task,
+        result_data: { progress: next, other: 'preserved' },
+      })
+    })
+
+    it.each<[WorkflowProgress['state'], string[]]>([
+      ['queued', ['Pause', 'Cancel']],
+      ['running', ['Pause', 'Cancel']],
+      ['paused', ['Resume', 'Cancel']],
+      ['interrupted', ['Resume', 'Cancel']],
+      ['failed', ['Resume', 'Cancel']],
+      ['completed_with_errors', ['Retry failed documents']],
+      ['completed', []],
+      ['cancelled', []],
+    ])('offers only valid owner controls when %s', (state, actions) => {
+      progressEvents.next({
+        task_id: task.task_id,
+        progress: { ...progress, state },
+      })
+      fixture.detectChanges()
+      expect(buttons().map((b) => b.textContent.trim())).toEqual(actions)
+      TestBed.inject(SettingsService).currentUser.set({
+        id: 8,
+        username: 'admin',
+        is_superuser: true,
+      })
+      fixture.detectChanges()
+      expect(buttons()).toHaveLength(0)
+    })
+
+    it('posts once by numeric task id and reloads even if auto refresh is off', () => {
+      component.autoRefreshEnabled = false
+      buttons()[0].click()
+      buttons()[0].click()
+      const request = httpTestingController.expectOne(url)
+      expect(request.request.method).toBe('POST')
+      expect(request.request.body).toEqual({ action: 'pause' })
+      request.flush({ result: 'OK' })
+      expect(reloadSpy).toHaveBeenCalledTimes(2)
+      flushTaskLists(10, 1, [
+        {
+          ...task,
+          result_data: { progress: { ...progress, state: 'paused' } },
+        },
+      ])
+      fixture.detectChanges()
+      expect(buttons()[0].textContent.trim()).toBe('Resume')
+      buttons()[0].click()
+      const resume = httpTestingController.expectOne(url)
+      expect(resume.request.body).toEqual({ action: 'resume' })
+      resume.flush({ result: 'OK' })
+    })
+
+    it.each(['cancel', 'retry'])(
+      'requires confirmation before %s',
+      (action) => {
+        if (action === 'retry') {
+          progressEvents.next({
+            task_id: task.task_id,
+            progress: { ...progress, state: 'completed_with_errors' },
+          })
+          fixture.detectChanges()
+        }
+        let modal: NgbModalRef
+        modalService.activeInstances.subscribe((m) => (modal = m[m.length - 1]))
+        buttons().at(-1).click()
+        httpTestingController.expectNone(url)
+        if (action === 'retry') {
+          expect(modal.componentInstance.messageBold).toMatch(
+            /already.*emails.*webhooks.*again/
+          )
+        }
+        modal.componentInstance.confirmClicked.emit()
+        const request = httpTestingController.expectOne(url)
+        expect(request.request.body).toEqual({ action })
+        request.flush({ result: 'OK' })
+      }
+    )
+
+    it('lazily pages failures with document links and no row selection', async () => {
+      httpTestingController.expectNone((req) => req.url === url)
+      panel().querySelector<HTMLButtonElement>('button.btn-link').click()
+      fixture.detectChanges()
+      const first = httpTestingController.expectOne(`${url}?page=1`)
+      expect(first.request.method).toBe('GET')
+      first.flush({
+        count: 26,
+        results: [{ document_id: 42, message: 'Cannot apply tag' }],
+      })
+      await Promise.resolve()
+      fixture.detectChanges()
+      expect(panel().textContent).toContain('Cannot apply tag')
+      expect(panel().querySelector('li a').getAttribute('href')).toContain(
+        '/documents/42/details'
+      )
+      const pageLinks =
+        panel().querySelectorAll<HTMLElement>('ngb-pagination a')
+      expect(pageLinks).toHaveLength(4)
+      pageLinks[2].click()
+      jest.advanceTimersByTime(0)
+      fixture.detectChanges()
+      httpTestingController.expectOne(`${url}?page=2`).flush({
+        count: 26,
+        results: [{ document_id: 87, message: 'Missing file' }],
+      })
+      await Promise.resolve()
+      fixture.detectChanges()
+      expect(panel().textContent).toContain('Missing file')
+      expect(panel().textContent).not.toContain('Cannot apply tag')
+      expect(component.selectedTasks.size).toBe(0)
+    })
+  })
 
   it('shows operation context while work is pending without reporting completion', () => {
     const task = {

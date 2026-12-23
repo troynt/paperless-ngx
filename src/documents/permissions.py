@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from itertools import batched
 from typing import Any
 from typing import ClassVar
 from typing import Final
@@ -787,6 +788,33 @@ def has_document_operation_permissions(
     if user.is_superuser:
         return True
 
+    if method == bulk_edit.run_workflow:
+        if not user.has_perm("documents.change_document"):
+            return False
+        # Validate the snapshot without loading OCR text or constructing an
+        # unbounded IN clause. A version inherits ownership from its root.
+        permitted = permitted_document_ids(user, perm="change_document")
+        for ids in batched(documents, 500):
+            if (
+                Document.global_objects.filter(pk__in=ids)
+                .exclude(pk__in=permitted)
+                .exists()
+            ):
+                return False
+            if (
+                Document.objects.filter(pk__in=ids)
+                .annotate(
+                    workflow_owner=Case(
+                        When(root_document_id__isnull=True, then=F("owner_id")),
+                        default=F("root_document__owner_id"),
+                    ),
+                )
+                .exclude(Q(workflow_owner=user.pk) | Q(workflow_owner__isnull=True))
+                .exists()
+            ):
+                return False
+        return True
+
     root_docs = {
         get_root_document(doc)
         for doc in Document.objects.select_related(
@@ -821,7 +849,6 @@ def has_document_operation_permissions(
                 bulk_edit.edit_pdf,
                 bulk_edit.merge_as_versions,
                 bulk_edit.remove_password,
-                bulk_edit.run_workflow,
             ]
         )
         or (

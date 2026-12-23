@@ -5,6 +5,7 @@ import math
 import re
 from datetime import datetime
 from datetime import timedelta
+from itertools import batched
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Generic
@@ -1821,7 +1822,10 @@ class DocumentListSerializer(serializers.Serializer[dict[str, list[int]]]):
             raise serializers.ValidationError(f"{name} must be a list")
         if not all(isinstance(i, int) for i in documents):
             raise serializers.ValidationError(f"{name} must be a list of integers")
-        count = Document.objects.filter(id__in=documents).count()
+        count = sum(
+            Document.objects.filter(id__in=ids).count()
+            for ids in batched(dict.fromkeys(documents), 500)
+        )
         if not count == len(documents):
             raise serializers.ValidationError(
                 f"Some documents in {name} don't exist or were specified twice.",

@@ -239,6 +239,13 @@
           </tr>
         <tr>
           <td class="px-2 py-0" [class.border-0]="expandedTask !== task.id" [attr.colspan]="sectionShowsResults(section) ? 5 : 4">
+            @if (workflowProgress(task); as progress) {
+              <pngx-workflow-progress
+                [task]="task"
+                [progress]="progress"
+                (actionCompleted)="reloadPage()">
+              </pngx-workflow-progress>
+            }
             <div #collapse="ngbCollapse" [ngbCollapse]="expandedTask !== task.id" class="task-detail-panel bg-darker small mb-0">
               <div class="p-2 p-lg-3 ms-lg-3">
                 @if (taskHasResultMessage(task)) {

@@ -33,6 +33,7 @@ from django.conf import settings
 from django.contrib.auth.models import Group
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.core.paginator import Paginator
 from django.db import connections
 from django.db import transaction
 from django.db.migrations.loader import MigrationLoader
@@ -108,6 +109,7 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 from rest_framework.viewsets import ViewSet
 
 from documents import bulk_edit
+from documents import workflow_batches
 from documents.bulk_download import ArchiveOnlyStrategy
 from documents.bulk_download import OriginalAndArchiveStrategy
 from documents.bulk_download import OriginalsOnlyStrategy
@@ -3185,6 +3187,10 @@ def queue_bulk_operation(
     if method.__name__ in TRIGGER_SOURCE_OPERATIONS:
         final_parameters["trigger_source"] = trigger_source
     signature(method).bind(documents, **final_parameters)
+    if method == bulk_edit.run_workflow and len(documents) > 1:
+        task_id = workflow_batches.enqueue(user, documents, parameters, trigger_source)
+        return Response({"result": "OK", "task_id": task_id})
+
     task = execute_bulk_operation.apply_async(
         kwargs={
             "operation": method.__name__,
@@ -4918,6 +4924,65 @@ class TasksViewSet(ReadOnlyModelViewSet[PaperlessTask]):
         if not filterset.is_valid():
             raise ValidationError(filterset.errors)
         return filterset.qs
+
+    @extend_schema(
+        methods=["GET"],
+        parameters=[OpenApiParameter("page", int)],
+        responses=inline_serializer(
+            name="WorkflowFailures",
+            fields={
+                "count": serializers.IntegerField(),
+                "results": inline_serializer(
+                    name="WorkflowFailure",
+                    many=True,
+                    fields={
+                        "document_id": serializers.IntegerField(),
+                        "message": serializers.CharField(),
+                    },
+                ),
+            },
+        ),
+    )
+    @extend_schema(
+        methods=["POST"],
+        request=inline_serializer(
+            name="WorkflowControl",
+            fields={
+                "action": serializers.ChoiceField(
+                    choices=tuple(workflow_batches.CONTROLS),
+                ),
+            },
+        ),
+        responses=inline_serializer(
+            name="WorkflowControlResult",
+            fields={"result": serializers.CharField()},
+        ),
+    )
+    @action(detail=True, methods=["get", "post"], permission_classes=[IsAuthenticated])
+    def workflow(self, request: Request, pk: str | None = None) -> Response:
+        if not request.user.has_perm("documents.view_paperlesstask"):
+            raise PermissionDenied
+        task = get_object_or_404(self.get_queryset(), pk=pk, owner=request.user)
+        if task.input_data.get("operation") != "run_workflow" or not (
+            task.result_data or {}
+        ).get("progress"):
+            raise NotFound
+        if request.method == "POST":
+            if not isinstance(request.data, dict):
+                raise ValidationError("Expected a workflow action.")
+            workflow_batches.control(
+                task.pk,
+                cast("User", request.user),
+                request.data.get("action"),
+            )
+            return Response({"result": "OK"})
+
+        failures = task.workflowfailure_set.order_by("document_id").values(
+            "document_id",
+            "message",
+        )
+        page = Paginator(failures, 25).get_page(request.query_params.get("page", 1))
+        return Response({"count": page.paginator.count, "results": list(page)})
 
     @action(
         methods=["post"],

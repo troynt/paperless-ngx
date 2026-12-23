@@ -1,0 +1,70 @@
+@let p = progress();
+@let total = task().input_data.document_count;
+<div class="small py-2 ps-lg-5 pe-lg-2">
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <strong>{{ stateLabels[p.state] }}</strong>
+    <span i18n>{{ p.processed | number }} of {{ total | number }} processed</span>
+    <span class="text-muted me-auto" i18n>Remaining: {{ remaining() | number }}</span>
+    @for (action of actions(); track action) {
+      <button type="button" class="btn btn-sm"
+        [class.btn-outline-danger]="action === 'cancel'"
+        [class.btn-outline-primary]="action !== 'cancel'"
+        [disabled]="pending()" (click)="requestAction(action)">
+        {{ actionLabels[action] }}
+      </button>
+    }
+  </div>
+  <ngb-progressbar class="my-2" height="0.5rem" [max]="total" [value]="p.processed"
+    aria-label="Workflow progress" i18n-aria-label>
+  </ngb-progressbar>
+  <div class="d-flex flex-wrap align-items-baseline column-gap-3 row-gap-1">
+    <span i18n>Applied: {{ p.applied | number }}</span>
+    <span i18n>Skipped: {{ p.skipped | number }}</span>
+    <span [class.text-danger]="p.failed > 0" i18n>Failed: {{ p.failed | number }}</span>
+    @if (p.failed > 0) {
+      <button type="button" class="btn btn-link btn-sm p-0" [attr.aria-expanded]="!!failurePage()"
+        (click)="failurePage.set(failurePage() ? undefined : 1)">
+        @if (failurePage()) {
+          <ng-container i18n>Hide failures</ng-container>
+        } @else {
+          <ng-container i18n>Show failures</ng-container>
+        }
+      </button>
+    }
+    @if (rate(); as perSecond) {
+      <span i18n>Rate: {{ perSecond * 60 | number:'1.0-2' }} documents/min</span>
+    } @else {
+      <span i18n>Rate: —</span>
+    }
+    <span i18n>ETA: {{ eta() }}</span>
+    <span i18n>Elapsed: {{ duration(p.elapsed_seconds) }}</span>
+    <span class="text-muted" i18n>Last activity: {{ p.updated_at | customDate:'medium' }}</span>
+  </div>
+
+  @if (p.failed > 0 && failurePage()) {
+    @if (failures.isLoading()) {
+      <div class="mt-2" role="status" i18n>Loading failures…</div>
+    } @else if (failures.error()) {
+      <div class="mt-2 text-danger" role="alert" i18n>Could not load workflow failures.</div>
+    } @else if (failures.value(); as page) {
+      <ul class="list-group mt-2">
+        @for (failure of page.results; track failure.document_id) {
+          <li class="list-group-item text-break">
+            <span i18n>Document #{{ failure.document_id }}</span>
+            <a *pngxIfPermissions="{ action: PermissionAction.View, type: PermissionType.Document }"
+              class="ms-2" [routerLink]="['/documents', failure.document_id, 'details']" i18n>Open</a>
+            <div>{{ failure.message }}</div>
+          </li>
+        } @empty {
+          <li class="list-group-item" i18n>No failures found.</li>
+        }
+      </ul>
+      @if (page.count > failurePageSize) {
+        <ngb-pagination class="mt-2" size="sm" [page]="failurePage()" [pageSize]="failurePageSize"
+          [collectionSize]="page.count" [maxSize]="5" [rotate]="true"
+          aria-label="Workflow failures" i18n-aria-label (pageChange)="failurePage.set($event)">
+        </ngb-pagination>
+      }
+    }
+  }
+</div>

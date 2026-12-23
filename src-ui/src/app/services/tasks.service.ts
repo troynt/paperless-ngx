@@ -13,6 +13,8 @@ import {
   PaperlessTask,
   PaperlessTaskStatusCounts,
   PaperlessTaskType,
+  WorkflowAction,
+  WorkflowFailure,
 } from 'src/app/data/paperless-task'
 import { Results } from 'src/app/data/results'
 import { environment } from 'src/environments/environment'
@@ -90,6 +92,24 @@ export class TasksService {
       {
         params: extraParams,
       }
+    )
+  }
+
+  public workflowAction(id: number, action: WorkflowAction) {
+    return this.http
+      .post<{ result: 'OK' }>(
+        `${this.baseUrl}${this.endpoint}/${id}/workflow/`,
+        {
+          action,
+        }
+      )
+      .pipe(tap(() => this.reload()))
+  }
+
+  public workflowFailures(id: number, page: number) {
+    return this.http.get<Results<WorkflowFailure>>(
+      `${this.baseUrl}${this.endpoint}/${id}/workflow/`,
+      { params: { page } }
     )
   }
 

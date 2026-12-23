@@ -717,7 +717,11 @@ logging.config.dictConfig(LOGGING)
 # https://docs.celeryq.dev/en/stable/userguide/configuration.html
 
 # Tasks outside tasks.py must be loaded even when Django skips checks
-CELERY_IMPORTS = ("documents.bulk_edit", "documents.bulk_operations")
+CELERY_IMPORTS = (
+    "documents.bulk_edit",
+    "documents.bulk_operations",
+    "documents.workflow_batches",
+)
 
 CELERY_BROKER_URL = _CELERY_REDIS_URL
 CELERY_RESULT_BACKEND = _CELERY_REDIS_URL
@@ -762,6 +766,11 @@ CELERY_ACCEPT_CONTENT = ["application/json", "application/x-signed-pickle"]
 
 # https://docs.celeryq.dev/en/stable/userguide/configuration.html#beat-schedule
 CELERY_BEAT_SCHEDULE = parse_beat_schedule()
+CELERY_BEAT_SCHEDULE["Recover interrupted manual workflows"] = {
+    "task": "documents.workflow_batches.recover_workflows",
+    "schedule": 60.0,
+    "options": {"expires": 55},
+}
 CELERY_BEAT_SCHEDULE["Recover pending search updates"] = {
     "task": "documents.tasks.drain_search_index",
     "schedule": 60.0,

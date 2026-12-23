@@ -27,12 +27,14 @@ import {
   PaperlessTaskStatus,
   PaperlessTaskTriggerSource,
   PaperlessTaskType,
+  WorkflowProgress,
 } from 'src/app/data/paperless-task'
 import { Results } from 'src/app/data/results'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
 import { CustomDatePipe } from 'src/app/pipes/custom-date.pipe'
 import { TasksService } from 'src/app/services/tasks.service'
 import { ToastService } from 'src/app/services/toast.service'
+import { WebsocketStatusService } from 'src/app/services/websocket-status.service'
 import {
   documentOperationHasFollowUpTasks,
   getDocumentOperationLabel,
@@ -40,6 +42,7 @@ import {
 import { ConfirmDialogComponent } from '../../common/confirm-dialog/confirm-dialog.component'
 import { PageHeaderComponent } from '../../common/page-header/page-header.component'
 import { LoadingComponentWithPermissions } from '../../loading-component/loading.component'
+import { WorkflowProgressComponent } from './workflow-progress.component'
 
 export enum TaskSection {
   All = 'all',
@@ -158,6 +161,7 @@ const TRIGGER_SOURCE_OPTIONS: Array<{
     NgbPaginationModule,
     NgbPopoverModule,
     BootstrapIconComponent,
+    WorkflowProgressComponent,
   ],
 })
 export class TasksComponent
@@ -169,6 +173,7 @@ export class TasksComponent
   private readonly router = inject(Router)
   private readonly route = inject(ActivatedRoute)
   private readonly toastService = inject(ToastService)
+  private readonly websocket = inject(WebsocketStatusService)
 
   readonly TaskSection = TaskSection
   readonly sections = [
@@ -295,6 +300,20 @@ export class TasksComponent
     }
     this.tasksService.reload()
     this.reloadPage()
+    this.websocket
+      .onBulkOperationProgress()
+      .pipe(
+        filter(() => this.autoRefreshEnabled),
+        takeUntil(this.unsubscribeNotifier)
+      )
+      .subscribe(({ task_id, progress }) => {
+        const task = this.visibleTasks.find((t) => t.task_id === task_id)
+        if (!task || !this.isBatchWorkflow(task)) return
+        this.pagedTasks.update((tasks) =>
+          tasks.map((t) => (t === task ? this.withProgress(t, progress) : t))
+        )
+      })
+
     timer(5000, 5000)
       .pipe(
         filter(() => this.autoRefreshEnabled),
@@ -420,6 +439,11 @@ export class TasksComponent
   taskDisplayName(task: PaperlessTask): string {
     const filename = task.input_data?.filename?.toString()
     if (filename) return filename
+    if (this.isBatchWorkflow(task)) {
+      const { workflow_name, workflow } = task.input_data
+      if (workflow_name) return $localize`Run workflow: ${workflow_name}`
+      if (workflow) return $localize`Run workflow #${workflow}`
+    }
     const operation = this.taskOperationLabel(task)
     const count = this.taskDocumentCount(task)
     if (operation && count !== null && count > 1) {
@@ -442,6 +466,30 @@ export class TasksComponent
   taskDocumentCount(task: PaperlessTask): number | null {
     const count = task.input_data?.document_count
     return Number.isInteger(count) && count >= 0 ? count : null
+  }
+
+  private isBatchWorkflow(task: PaperlessTask): boolean {
+    return (
+      task.input_data?.operation === 'run_workflow' &&
+      this.taskDocumentCount(task) > 1
+    )
+  }
+
+  workflowProgress(task: PaperlessTask): WorkflowProgress | undefined {
+    return this.isBatchWorkflow(task) ? task.result_data?.progress : undefined
+  }
+
+  private withProgress(
+    task: PaperlessTask,
+    incoming: WorkflowProgress,
+    previous = task.result_data?.progress
+  ): PaperlessTask {
+    const progress =
+      previous &&
+      Date.parse(previous.updated_at) > Date.parse(incoming.updated_at)
+        ? previous
+        : incoming
+    return { ...task, result_data: { ...task.result_data, progress } }
   }
 
   taskResultMessage(task: PaperlessTask): string | null {
@@ -471,6 +519,7 @@ export class TasksComponent
 
     if (
       task.status === PaperlessTaskStatus.Success &&
+      !this.workflowProgress(task) &&
       this.taskOperationLabel(task)
     ) {
       return documentOperationHasFollowUpTasks(task.input_data?.operation)
@@ -774,7 +823,7 @@ export class TasksComponent
     }
   }
 
-  private reloadPage(resetToFirstPage: boolean = false) {
+  reloadPage(resetToFirstPage: boolean = false) {
     if (resetToFirstPage) {
       this.page = 1
     }
@@ -786,7 +835,20 @@ export class TasksComponent
       .pipe(first(), takeUntil(this.unsubscribeNotifier))
       .subscribe({
         next: (result) => {
-          this.pagedTasks.set(result.results)
+          // A progress event can arrive while the fallback poll is in flight.
+          const current = this.pagedTasks()
+          this.pagedTasks.set(
+            result.results.map((task) => {
+              const progress = this.workflowProgress(task)
+              if (!progress) return task
+              const previous = current.find((t) => t.task_id === task.task_id)
+              return this.withProgress(
+                task,
+                progress,
+                previous?.result_data?.progress
+              )
+            })
+          )
           this.totalTasks.set(result.count)
           this.loading.set(false)
           if (

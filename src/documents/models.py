@@ -1094,6 +1094,36 @@ class PaperlessTask(ModelWithOwner):
         return []
 
 
+class WorkflowBatch(models.Model):
+    """Remaining work, in insertion order. Only the head can have a worker."""
+
+    task = models.ForeignKey(PaperlessTask, on_delete=models.CASCADE)
+    document_ids = models.JSONField()
+    position = models.PositiveIntegerField(default=0)
+    claim = models.UUIDField(null=True)
+    recover_at = models.DateTimeField(null=True, db_index=True)
+
+    def __str__(self) -> str:
+        return f"Task {self.task_id}, batch {self.pk} ({self.position}/{len(self.document_ids)})"
+
+
+class WorkflowFailure(models.Model):
+    task = models.ForeignKey(PaperlessTask, on_delete=models.CASCADE)
+    document_id = models.PositiveBigIntegerField()
+    message = models.CharField(max_length=500)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["task", "document_id"],
+                name="unique_workflow_failure",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Task {self.task_id}, document {self.document_id}: {self.message}"
+
+
 class Note(SoftDeleteModel):
     class Format(models.TextChoices):
         PLAIN = ("plain", _("Plain"))

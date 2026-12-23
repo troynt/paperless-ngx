@@ -660,11 +660,11 @@ def run_workflows(
     original_file: Path | None = None,
     *,
     skip_matching: bool = False,
-) -> tuple[DocumentMetadataOverrides, str] | None:
+) -> tuple[DocumentMetadataOverrides, str] | bool | None:
     """
     Execute workflows matching a document for the given trigger. When `overrides` is provided
     (consumption flow), actions mutate that object and the function returns `(overrides, messages)`.
-    Otherwise actions mutate the actual document and return nothing.
+    Otherwise actions mutate the actual document and return whether a workflow ran.
 
     Attachments for email/webhook actions use `original_file` when given, otherwise fall back to
     `document.source_path` (Document) or `document.original_file` (ConsumableDocument).
@@ -695,6 +695,7 @@ def run_workflows(
             document.source_path if not use_overrides else document.original_file
         )
     messages = []
+    applied = False
 
     workflows = get_workflows_for_trigger(trigger_type, workflow_to_run)
 
@@ -843,6 +844,7 @@ def run_workflows(
                 type=trigger_type,
                 document=document if not use_overrides else None,
             )
+            applied = True
 
             if has_move_to_trash_action:
                 execute_move_to_trash_action(action, document, logging_group)
@@ -851,6 +853,7 @@ def run_workflows(
         if TYPE_CHECKING:
             assert overrides is not None
         return overrides, "\n".join(messages)
+    return applied
 
 
 # ---------------------------------------------------------------------------

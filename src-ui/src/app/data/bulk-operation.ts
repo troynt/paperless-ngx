@@ -1,4 +1,4 @@
-import { PaperlessTaskStatus } from './paperless-task'
+import { PaperlessTaskStatus, WorkflowProgress } from './paperless-task'
 
 export interface BulkOperationResponse {
   result: string
@@ -10,4 +10,9 @@ export interface BulkOperationStatus {
   operation: string
   status: PaperlessTaskStatus
   error?: string
+}
+
+export interface BulkOperationProgress {
+  task_id: string
+  progress: WorkflowProgress
 }

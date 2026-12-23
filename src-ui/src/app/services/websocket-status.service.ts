@@ -1,7 +1,10 @@
 import { Injectable, inject, signal } from '@angular/core'
 import { Subject } from 'rxjs'
 import { environment } from 'src/environments/environment'
-import { BulkOperationStatus } from '../data/bulk-operation'
+import {
+  BulkOperationProgress,
+  BulkOperationStatus,
+} from '../data/bulk-operation'
 import { User } from '../data/user'
 import { WebsocketDocumentUpdatedMessage } from '../data/websocket-document-updated-message'
 import { WebsocketDocumentsDeletedMessage } from '../data/websocket-documents-deleted-message'
@@ -14,6 +17,7 @@ export enum WebsocketStatusType {
   DOCUMENT_UPDATED = 'document_updated',
   HEARTBEAT = 'heartbeat',
   BULK_OPERATION_STATUS = 'bulk_operation_status',
+  BULK_OPERATION_PROGRESS = 'bulk_operation_progress',
 }
 
 // see ProgressStatusOptions in src/documents/plugins/helpers.py
@@ -120,9 +124,15 @@ export class WebsocketStatusService {
     new Subject<WebsocketDocumentUpdatedMessage>()
   private readonly bulkOperationStatusSubject =
     new Subject<BulkOperationStatus>()
+  private readonly bulkOperationProgressSubject =
+    new Subject<BulkOperationProgress>()
 
   onBulkOperationStatus() {
     return this.bulkOperationStatusSubject.asObservable()
+  }
+
+  onBulkOperationProgress() {
+    return this.bulkOperationProgressSubject.asObservable()
   }
 
   private readonly connectionStatusSubject = new Subject<boolean>()
@@ -202,6 +212,7 @@ export class WebsocketStatusService {
           | WebsocketDocumentsDeletedMessage
           | WebsocketDocumentUpdatedMessage
           | BulkOperationStatus
+          | BulkOperationProgress
       } = JSON.parse(ev.data)
 
       switch (type) {
@@ -222,6 +233,12 @@ export class WebsocketStatusService {
         case WebsocketStatusType.BULK_OPERATION_STATUS:
           this.bulkOperationStatusSubject.next(
             messageData as BulkOperationStatus
+          )
+          break
+
+        case WebsocketStatusType.BULK_OPERATION_PROGRESS:
+          this.bulkOperationProgressSubject.next(
+            messageData as BulkOperationProgress
           )
           break
 
