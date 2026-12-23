@@ -129,11 +129,23 @@ export class BulkEditorComponent
 
   public manualWorkflows: Workflow[] = []
 
-  tagSelectionModel = new FilterableDropdownSelectionModel(true)
-  correspondentSelectionModel = new FilterableDropdownSelectionModel()
-  documentTypeSelectionModel = new FilterableDropdownSelectionModel()
-  storagePathsSelectionModel = new FilterableDropdownSelectionModel()
-  customFieldsSelectionModel = new FilterableDropdownSelectionModel(true)
+  tagSelectionModel = new FilterableDropdownSelectionModel(true, () =>
+    this.tagService.listAll().pipe(map(({ results }) => flattenTags(results)))
+  )
+  correspondentSelectionModel = new FilterableDropdownSelectionModel(
+    false,
+    () =>
+      this.correspondentService.listAll().pipe(map(({ results }) => results))
+  )
+  documentTypeSelectionModel = new FilterableDropdownSelectionModel(false, () =>
+    this.documentTypeService.listAll().pipe(map(({ results }) => results))
+  )
+  storagePathsSelectionModel = new FilterableDropdownSelectionModel(false, () =>
+    this.storagePathService.listAll().pipe(map(({ results }) => results))
+  )
+  customFieldsSelectionModel = new FilterableDropdownSelectionModel(true, () =>
+    this.customFieldService.listAll().pipe(map(({ results }) => results))
+  )
   readonly tagDocumentCounts = signal<SelectionDataItem[]>(undefined)
   readonly correspondentDocumentCounts = signal<SelectionDataItem[]>(undefined)
   readonly documentTypeDocumentCounts = signal<SelectionDataItem[]>(undefined)
@@ -207,72 +219,6 @@ export class BulkEditorComponent
   }
 
   ngOnInit() {
-    if (
-      this.permissionService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.Tag
-      )
-    ) {
-      this.tagService
-        .listAll()
-        .pipe(first())
-        .subscribe(
-          (result) =>
-            (this.tagSelectionModel.items = flattenTags(result.results))
-        )
-    }
-    if (
-      this.permissionService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.Correspondent
-      )
-    ) {
-      this.correspondentService
-        .listAll()
-        .pipe(first())
-        .subscribe(
-          (result) => (this.correspondentSelectionModel.items = result.results)
-        )
-    }
-    if (
-      this.permissionService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.DocumentType
-      )
-    ) {
-      this.documentTypeService
-        .listAll()
-        .pipe(first())
-        .subscribe(
-          (result) => (this.documentTypeSelectionModel.items = result.results)
-        )
-    }
-    if (
-      this.permissionService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.StoragePath
-      )
-    ) {
-      this.storagePathService
-        .listAll()
-        .pipe(first())
-        .subscribe(
-          (result) => (this.storagePathsSelectionModel.items = result.results)
-        )
-    }
-    if (
-      this.permissionService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.CustomField
-      )
-    ) {
-      this.customFieldService
-        .listAll()
-        .pipe(first())
-        .subscribe(
-          (result) => (this.customFieldsSelectionModel.items = result.results)
-        )
-    }
     if (
       this.permissionService.currentUserCan(
         PermissionAction.View,
@@ -487,6 +433,7 @@ export class BulkEditorComponent
     this.countsRequest?.unsubscribe()
     counts.set(undefined)
     model.reset(true)
+    model.options.load()
     const closePendingMenu = () => {
       if (counts() === undefined) {
         this.dropdowns()

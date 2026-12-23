@@ -82,8 +82,10 @@ the list will allow you to perform the various bulk edit operations. The
 document list also includes a search bar that allows you to search for documents
 by title, ASN, and use advanced search syntax.
 
-Open a tag, correspondent, document type or storage path filter to load its
-counts. They reflect all documents matching your current search and filters.
+The filter bar appears immediately. Opening a filter loads its options and
+shows a loading indicator while you wait. Active saved filters also load
+their labels. Tag, correspondent, document type and storage path counts
+reflect all documents matching your current search and filters.
 Changing pages or sorting the list reuses those counts. If you change a
 filter while its menu is open, the counts and item order update in place.
 

@@ -1,4 +1,3 @@
-import { HiddenTagsBadgeComponent } from 'src/app/components/common/hidden-tags-badge/hidden-tags-badge.component'
 import { AsyncPipe, NgClass, NgTemplateOutlet } from '@angular/common'
 import {
   Component,
@@ -23,8 +22,17 @@ import {
   NgbPaginationModule,
 } from '@ng-bootstrap/ng-bootstrap'
 import { TourNgBootstrap } from 'ngx-ui-tour-ng-bootstrap'
-import { filter, first, map, Subject, switchMap, takeUntil } from 'rxjs'
+import {
+  filter,
+  finalize,
+  first,
+  map,
+  Subject,
+  switchMap,
+  takeUntil,
+} from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
+import { HiddenTagsBadgeComponent } from 'src/app/components/common/hidden-tags-badge/hidden-tags-badge.component'
 import {
   DEFAULT_DISPLAY_FIELDS,
   DisplayField,
@@ -33,7 +41,6 @@ import {
 } from 'src/app/data/document'
 import { FilterRule } from 'src/app/data/filter-rule'
 import { FILTER_FULLTEXT_MORELIKE } from 'src/app/data/filter-rule-type'
-import { FilterCountField } from 'src/app/data/results'
 import { SavedView } from 'src/app/data/saved-view'
 import { SETTINGS_KEYS } from 'src/app/data/ui-settings'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
@@ -41,9 +48,9 @@ import {
   SortableDirective,
   SortEvent,
 } from 'src/app/directives/sortable.directive'
-import { DisplayTagsPipe } from 'src/app/pipes/display-tags.pipe'
 import { CorrespondentNamePipe } from 'src/app/pipes/correspondent-name.pipe'
 import { CustomDatePipe } from 'src/app/pipes/custom-date.pipe'
+import { DisplayTagsPipe } from 'src/app/pipes/display-tags.pipe'
 import { DocumentTitlePipe } from 'src/app/pipes/document-title.pipe'
 import { DocumentTypeNamePipe } from 'src/app/pipes/document-type-name.pipe'
 import { StoragePathNamePipe } from 'src/app/pipes/storage-path-name.pipe'
@@ -72,7 +79,10 @@ import { ComponentWithPermissions } from '../with-permissions/with-permissions.c
 import { BulkEditorComponent } from './bulk-editor/bulk-editor.component'
 import { DocumentCardLargeComponent } from './document-card-large/document-card-large.component'
 import { DocumentCardSmallComponent } from './document-card-small/document-card-small.component'
-import { FilterEditorComponent } from './filter-editor/filter-editor.component'
+import {
+  FilterCountRequest,
+  FilterEditorComponent,
+} from './filter-editor/filter-editor.component'
 import { SaveViewConfigDialogComponent } from './save-view-config-dialog/save-view-config-dialog.component'
 
 @Component({
@@ -239,14 +249,18 @@ export class DocumentListComponent
     this.list.setSort(event.column, event.reverse)
   }
 
-  loadFilterCounts(field: FilterCountField) {
-    this.list.getFilterCounts(field).subscribe({
-      error: (error) =>
-        this.toastService.showError(
-          $localize`Error loading document counts`,
-          error
-        ),
-    })
+  loadFilterCounts({ field, menu }: FilterCountRequest) {
+    menu.loadingCounts.set(true)
+    this.list
+      .getFilterCounts(field)
+      .pipe(finalize(() => menu.loadingCounts.set(false)))
+      .subscribe({
+        error: (error) =>
+          this.toastService.showError(
+            $localize`Error loading document counts`,
+            error
+          ),
+      })
   }
 
   onFilterRulesChange(filterRules: FilterRule[]) {

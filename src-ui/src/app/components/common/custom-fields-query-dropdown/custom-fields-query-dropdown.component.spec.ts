@@ -93,8 +93,13 @@ describe('CustomFieldsQueryDropdownComponent', () => {
     fixture.detectChanges()
   })
 
-  it('should initialize custom fields on creation', () => {
+  it('loads fields when the dropdown first opens', () => {
+    expect(customFieldsService.listAll).not.toHaveBeenCalled()
+    component.onOpenChange(true)
     expect(component.customFields()).toEqual(customFields)
+    component.onOpenChange(false)
+    component.onOpenChange(true)
+    expect(customFieldsService.listAll).toHaveBeenCalledTimes(1)
   })
 
   it('should add an expression when opened if queries are empty', () => {
@@ -228,6 +233,7 @@ describe('CustomFieldsQueryDropdownComponent', () => {
   })
 
   it('should support getting a custom field by ID', () => {
+    component.onOpenChange(true)
     expect(component.getCustomFieldByID(1)).toEqual(customFields[0])
   })
 

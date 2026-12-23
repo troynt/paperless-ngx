@@ -226,7 +226,10 @@ describe('BulkEditorComponent', () => {
 
   it('should apply selection data to tags menu', () => {
     jest.spyOn(permissionsService, 'currentUserCan').mockReturnValue(true)
+    const loadTags = jest.spyOn(tagService, 'listAll')
+    const loadCorrespondents = jest.spyOn(correspondentsService, 'listAll')
     fixture.detectChanges()
+    expect(loadTags).not.toHaveBeenCalled()
     expect(component.tagSelectionModel.getSelectedItems()).toHaveLength(0)
     jest
       .spyOn(documentListViewService, 'selected', 'get')
@@ -235,6 +238,8 @@ describe('BulkEditorComponent', () => {
       .spyOn(documentService, 'getSelectionData')
       .mockReturnValue(of(selectionData))
     component.openTagsDropdown()
+    expect(loadTags).toHaveBeenCalledTimes(1)
+    expect(loadCorrespondents).not.toHaveBeenCalled()
     expect(component.tagSelectionModel.selectionSize()).toEqual(1)
   })
 

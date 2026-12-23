@@ -7,12 +7,32 @@
       }
     </button>
     <div [id]="dropdownMenuId" class="px-3 shadow" ngbDropdownMenu attr.aria-labelledby="dropdown_{{name}}">
-      <ng-container *ngTemplateOutlet="list; context: { queries: selectionModel.queries }"></ng-container>
+      @if (fieldOptions.state() === 'loading') {
+        <div class="d-flex align-items-center gap-2 py-2 small" role="status">
+          <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <span i18n>Loading...</span>
+        </div>
+      } @else if (fieldOptions.state() === 'ready' && !customFields().length) {
+        <div class="py-2 small" i18n>No custom fields available.</div>
+      } @else if (fieldOptions.state() === 'ready') {
+        <ng-container *ngTemplateOutlet="list; context: { queries: selectionModel.queries }"></ng-container>
+      }
+      <ng-container *ngTemplateOutlet="error"></ng-container>
     </div>
   </div>
 } @else {
+  <ng-container *ngTemplateOutlet="error"></ng-container>
   <ng-container *ngTemplateOutlet="list; context: { queries: selectionModel.queries }"></ng-container>
 }
+
+<ng-template #error>
+  @if (fieldOptions.state() === 'error') {
+    <div class="py-2 small text-danger" role="alert">
+      <span i18n>Could not load options.</span>
+      <button type="button" class="btn btn-link btn-sm" (click)="fieldOptions.load()" i18n>Retry</button>
+    </div>
+  }
+</ng-template>
 
 <ng-template #list let-queries="queries">
   <div class="list-group list-group-flush">

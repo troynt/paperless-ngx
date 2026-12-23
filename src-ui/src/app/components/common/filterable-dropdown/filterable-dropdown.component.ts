@@ -20,7 +20,7 @@ import {
   NgbDropdownModule,
   NgbModalRef,
 } from '@ng-bootstrap/ng-bootstrap'
-import { Subject, filter, first, merge, takeUntil } from 'rxjs'
+import { Observable, Subject, filter, first, merge, takeUntil } from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { NEGATIVE_NULL_FILTER_VALUE } from 'src/app/data/filter-rule-type'
 import { MatchingModel } from 'src/app/data/matching-model'
@@ -31,6 +31,7 @@ import { HotKeyService } from 'src/app/services/hot-key.service'
 import { pngxPopperOptions } from 'src/app/utils/popper-options'
 import { LoadingComponentWithPermissions } from '../../loading-component/loading.component'
 import { ClearableBadgeComponent } from '../clearable-badge/clearable-badge.component'
+import { DropdownOptions } from '../dropdown-options'
 import {
   ToggleableDropdownButtonComponent,
   ToggleableItemState,
@@ -126,8 +127,19 @@ export class FilterableDropdownSelectionModel {
       : [nullItem, ...items]
   }
 
-  constructor(manyToOne: boolean = false) {
+  readonly options?: DropdownOptions<MatchingModel>
+
+  constructor(
+    manyToOne: boolean = false,
+    loadItems?: () => Observable<MatchingModel[]>
+  ) {
     this.manyToOne = manyToOne
+    if (loadItems) {
+      this.options = new DropdownOptions(
+        loadItems,
+        (items) => (this.items = items)
+      )
+    }
   }
 
   private sortItems(items: MatchingModel[]): MatchingModel[] {
@@ -195,6 +207,17 @@ export class FilterableDropdownSelectionModel {
       (i) =>
         this.temporarySelectionStates.get(i.id) == ToggleableItemState.Excluded
     )
+  }
+
+  // Saved filters and document shortcuts can select IDs before labels arrive.
+  filterIds(state: ToggleableItemState): number[] {
+    return Array.from(this.temporarySelectionStates)
+      .filter(([id, value]) => id > 0 && value === state)
+      .map(([id]) => id)
+  }
+
+  get hasSelection() {
+    return this.temporarySelectionStates.size > 0
   }
 
   set(id: number, state: ToggleableItemState, fireEvent = true) {
@@ -420,11 +443,17 @@ export class FilterableDropdownSelectionModel {
   }
 
   selectionSize() {
-    return this.getSelectedItems().length
+    return Array.from(this.temporarySelectionStates.values()).filter(
+      (state) => state === ToggleableItemState.Selected
+    ).length
   }
 
   get totalCount() {
-    return this.getSelectedItems().length + this.getExcludedItems().length
+    return Array.from(this.temporarySelectionStates.values()).filter(
+      (state) =>
+        state === ToggleableItemState.Selected ||
+        state === ToggleableItemState.Excluded
+    ).length
   }
 
   clear(fireEvent = true) {
@@ -465,7 +494,7 @@ export class FilterableDropdownSelectionModel {
 
   isNoneSelected() {
     return (
-      (this.selectionSize() == 1 &&
+      (this.temporarySelectionStates.size == 1 &&
         this.get(null) == ToggleableItemState.Selected) ||
       (this.intersection == Intersection.Exclude &&
         this.get(NEGATIVE_NULL_FILTER_VALUE) == ToggleableItemState.Excluded)
@@ -811,6 +840,12 @@ export class FilterableDropdownComponent
   }
 
   countsPending = false
+  readonly loadingCounts = signal(false)
+
+  get waitingForOptions() {
+    const options = this.selectionModel.options
+    return options && options.state() !== 'ready'
+  }
 
   @Input()
   shortcutKey: string
@@ -848,6 +883,7 @@ export class FilterableDropdownComponent
   private keyboardIndex: number
 
   public get filteredItems(): MatchingModel[] {
+    if (this.waitingForOptions) return []
     return this.filterPipe
       .transform(this.items, this.filterText, 'name')
       .filter((item) => this.allowSelectNone || Boolean(item.id))
@@ -934,7 +970,7 @@ export class FilterableDropdownComponent
   }
 
   listFilterEnter(): void {
-    if (this.editing && this.countsPending) return
+    if (this.waitingForOptions || (this.editing && this.countsPending)) return
     const filtered = this.filteredItems
     if (filtered.length == 1) {
       this.selectionModel.toggle(filtered[0].id)

@@ -10,7 +10,6 @@ import {
   Output,
   ViewChild,
   inject,
-  signal,
 } from '@angular/core'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import {
@@ -30,7 +29,6 @@ import {
   takeUntil,
 } from 'rxjs/operators'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
-import { CustomField } from 'src/app/data/custom-field'
 import {
   CustomFieldQueryLogicalOperator,
   CustomFieldQueryOperator,
@@ -93,7 +91,6 @@ import {
   PermissionsService,
 } from 'src/app/services/permissions.service'
 import { CorrespondentService } from 'src/app/services/rest/correspondent.service'
-import { CustomFieldsService } from 'src/app/services/rest/custom-fields.service'
 import { DocumentTypeService } from 'src/app/services/rest/document-type.service'
 import { DocumentService } from 'src/app/services/rest/document.service'
 import { SearchService } from 'src/app/services/rest/search.service'
@@ -261,6 +258,11 @@ const DUPLICATES_FILTER_MODIFIER_OPTIONS = [
   },
 ]
 
+export interface FilterCountRequest {
+  field: FilterCountField
+  menu: FilterableDropdownComponent
+}
+
 @Component({
   selector: 'pngx-filter-editor',
   templateUrl: './filter-editor.component.html',
@@ -288,7 +290,6 @@ export class FilterEditorComponent
   private documentService = inject(DocumentService)
   private storagePathService = inject(StoragePathService)
   permissionsService = inject(PermissionsService)
-  private customFieldService = inject(CustomFieldsService)
   private searchService = inject(SearchService)
 
   generateFilterName() {
@@ -301,7 +302,7 @@ export class FilterEditorComponent
             return $localize`Correspondent: ${
               this.correspondentSelectionModel.items.find(
                 (c) => c.id == +rule.value
-              )?.name
+              )?.name ?? rule.value
             }`
           } else {
             return $localize`Without correspondent`
@@ -313,7 +314,7 @@ export class FilterEditorComponent
             return $localize`Document type: ${
               this.documentTypeSelectionModel.items.find(
                 (dt) => dt.id == +rule.value
-              )?.name
+              )?.name ?? rule.value
             }`
           } else {
             return $localize`Without document type`
@@ -325,7 +326,7 @@ export class FilterEditorComponent
             return $localize`Storage path: ${
               this.storagePathSelectionModel.items.find(
                 (sp) => sp.id == +rule.value
-              )?.name
+              )?.name ?? rule.value
             }`
           } else {
             return $localize`Without storage path`
@@ -333,7 +334,8 @@ export class FilterEditorComponent
 
         case FILTER_HAS_TAGS_ALL:
           return $localize`Tag: ${
-            this.tagSelectionModel.items.find((t) => t.id == +rule.value)?.name
+            this.tagSelectionModel.items.find((t) => t.id == +rule.value)
+              ?.name ?? rule.value
           }`
 
         case FILTER_HAS_ANY_TAG:
@@ -380,8 +382,6 @@ export class FilterEditorComponent
 
   @ViewChild(NgbTypeahead)
   searchTypeahead: NgbTypeahead
-
-  readonly customFields = signal<CustomField[]>([])
 
   tagDocumentCounts: SelectionDataItem[]
   correspondentDocumentCounts: SelectionDataItem[]
@@ -433,10 +433,20 @@ export class FilterEditorComponent
     )
   }
 
-  tagSelectionModel = new FilterableDropdownSelectionModel(true)
-  correspondentSelectionModel = new FilterableDropdownSelectionModel()
-  documentTypeSelectionModel = new FilterableDropdownSelectionModel()
-  storagePathSelectionModel = new FilterableDropdownSelectionModel()
+  tagSelectionModel = new FilterableDropdownSelectionModel(true, () =>
+    this.tagService.listAll().pipe(map(({ results }) => flattenTags(results)))
+  )
+  correspondentSelectionModel = new FilterableDropdownSelectionModel(
+    false,
+    () =>
+      this.correspondentService.listAll().pipe(map(({ results }) => results))
+  )
+  documentTypeSelectionModel = new FilterableDropdownSelectionModel(false, () =>
+    this.documentTypeService.listAll().pipe(map(({ results }) => results))
+  )
+  storagePathSelectionModel = new FilterableDropdownSelectionModel(false, () =>
+    this.storagePathService.listAll().pipe(map(({ results }) => results))
+  )
   customFieldQueriesModel = new CustomFieldQueriesModel()
 
   dateCreatedTo: string
@@ -829,6 +839,7 @@ export class FilterEditorComponent
       this._unmodifiedFilterRules,
       this._filterRules
     )
+    this.loadSelectedOptions()
   }
 
   get filterRules(): FilterRule[] {
@@ -928,21 +939,19 @@ export class FilterEditorComponent
           ? FILTER_HAS_TAGS_ALL
           : FILTER_HAS_TAGS_ANY
       this.tagSelectionModel
-        .getSelectedItems()
-        .filter((tag) => tag.id)
-        .forEach((tag) => {
+        .filterIds(ToggleableItemState.Selected)
+        .forEach((id) => {
           filterRules.push({
             rule_type: tagFilterType,
-            value: tag.id?.toString(),
+            value: id.toString(),
           })
         })
       this.tagSelectionModel
-        .getExcludedItems()
-        .filter((tag) => tag.id)
-        .forEach((tag) => {
+        .filterIds(ToggleableItemState.Excluded)
+        .forEach((id) => {
           filterRules.push({
             rule_type: FILTER_DOES_NOT_HAVE_TAG,
-            value: tag.id?.toString(),
+            value: id.toString(),
           })
         })
     }
@@ -962,20 +971,19 @@ export class FilterEditorComponent
         })
       }
       this.correspondentSelectionModel
-        .getSelectedItems()
-        .forEach((correspondent) => {
+        .filterIds(ToggleableItemState.Selected)
+        .forEach((id) => {
           filterRules.push({
             rule_type: FILTER_HAS_CORRESPONDENT_ANY,
-            value: correspondent.id?.toString(),
+            value: id.toString(),
           })
         })
       this.correspondentSelectionModel
-        .getExcludedItems()
-        .filter((correspondent) => correspondent.id > 0)
-        .forEach((correspondent) => {
+        .filterIds(ToggleableItemState.Excluded)
+        .forEach((id) => {
           filterRules.push({
             rule_type: FILTER_DOES_NOT_HAVE_CORRESPONDENT,
-            value: correspondent.id?.toString(),
+            value: id.toString(),
           })
         })
     }
@@ -995,20 +1003,19 @@ export class FilterEditorComponent
         })
       }
       this.documentTypeSelectionModel
-        .getSelectedItems()
-        .forEach((documentType) => {
+        .filterIds(ToggleableItemState.Selected)
+        .forEach((id) => {
           filterRules.push({
             rule_type: FILTER_HAS_DOCUMENT_TYPE_ANY,
-            value: documentType.id?.toString(),
+            value: id.toString(),
           })
         })
       this.documentTypeSelectionModel
-        .getExcludedItems()
-        .filter((documentType) => documentType.id > 0)
-        .forEach((documentType) => {
+        .filterIds(ToggleableItemState.Excluded)
+        .forEach((id) => {
           filterRules.push({
             rule_type: FILTER_DOES_NOT_HAVE_DOCUMENT_TYPE,
-            value: documentType.id?.toString(),
+            value: id.toString(),
           })
         })
     }
@@ -1028,20 +1035,19 @@ export class FilterEditorComponent
         })
       }
       this.storagePathSelectionModel
-        .getSelectedItems()
-        .forEach((storagePath) => {
+        .filterIds(ToggleableItemState.Selected)
+        .forEach((id) => {
           filterRules.push({
             rule_type: FILTER_HAS_STORAGE_PATH_ANY,
-            value: storagePath.id?.toString(),
+            value: id.toString(),
           })
         })
       this.storagePathSelectionModel
-        .getExcludedItems()
-        .filter((storagePath) => storagePath.id > 0)
-        .forEach((storagePath) => {
+        .filterIds(ToggleableItemState.Excluded)
+        .forEach((id) => {
           filterRules.push({
             rule_type: FILTER_DOES_NOT_HAVE_STORAGE_PATH,
-            value: storagePath.id?.toString(),
+            value: id.toString(),
           })
         })
     }
@@ -1171,12 +1177,9 @@ export class FilterEditorComponent
   resetFilterRules = new EventEmitter<FilterRule[]>()
 
   @Output()
-  countsRequested = new EventEmitter<FilterCountField>()
+  countsRequested = new EventEmitter<FilterCountRequest>()
 
-  private activeFilter?: {
-    field: FilterCountField
-    menu: FilterableDropdownComponent
-  }
+  private activeFilter?: FilterCountRequest
 
   @Input()
   set selectionData(selectionData: Partial<SelectionData>) {
@@ -1195,13 +1198,14 @@ export class FilterEditorComponent
       selectionData &&
       Object.keys(selectionData).length === 0
     ) {
-      this.countsRequested.emit(this.activeFilter.field)
+      this.countsRequested.emit(this.activeFilter)
     }
   }
 
   rulesModified: boolean = false
 
   updateRules() {
+    this.loadSelectedOptions()
     const updatedRules = this.filterRules
     this._filterRules = updatedRules
     this.rulesModified = filterRulesDiffer(
@@ -1225,81 +1229,26 @@ export class FilterEditorComponent
   @Input()
   public disabled: boolean = false
 
-  private loadingCountTotal: number = 0
-  private loadingCount: number = 0
   private readonly changeDetector = inject(ChangeDetectorRef)
 
-  private maybeCompleteLoading() {
-    this.loadingCount++
-    if (this.loadingCount == this.loadingCountTotal) {
-      this.loading.set(false)
-      this.show.set(true)
+  // Saved views and clicks on document metadata can activate unopened filters.
+  private loadSelectedOptions() {
+    for (const [model, type] of [
+      [this.tagSelectionModel, PermissionType.Tag],
+      [this.correspondentSelectionModel, PermissionType.Correspondent],
+      [this.documentTypeSelectionModel, PermissionType.DocumentType],
+      [this.storagePathSelectionModel, PermissionType.StoragePath],
+    ] as const) {
+      if (
+        model.hasSelection &&
+        this.permissionsService.currentUserCan(PermissionAction.View, type)
+      ) {
+        model.options.load()
+      }
     }
   }
 
   ngOnInit() {
-    this.loading.set(true)
-    if (
-      this.permissionsService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.Tag
-      )
-    ) {
-      this.loadingCountTotal++
-      this.tagService.listAll().subscribe((result) => {
-        this.tagSelectionModel.items = flattenTags(result.results)
-        this.maybeCompleteLoading()
-      })
-    }
-    if (
-      this.permissionsService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.Correspondent
-      )
-    ) {
-      this.loadingCountTotal++
-      this.correspondentService.listAll().subscribe((result) => {
-        this.correspondentSelectionModel.items = result.results
-        this.maybeCompleteLoading()
-      })
-    }
-    if (
-      this.permissionsService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.DocumentType
-      )
-    ) {
-      this.loadingCountTotal++
-      this.documentTypeService.listAll().subscribe((result) => {
-        this.documentTypeSelectionModel.items = result.results
-        this.maybeCompleteLoading()
-      })
-    }
-    if (
-      this.permissionsService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.StoragePath
-      )
-    ) {
-      this.loadingCountTotal++
-      this.storagePathService.listAll().subscribe((result) => {
-        this.storagePathSelectionModel.items = result.results
-        this.maybeCompleteLoading()
-      })
-    }
-    if (
-      this.permissionsService.currentUserCan(
-        PermissionAction.View,
-        PermissionType.CustomField
-      )
-    ) {
-      this.loadingCountTotal++
-      this.customFieldService.listAll().subscribe((result) => {
-        this.customFields.set(result.results)
-        this.maybeCompleteLoading()
-      })
-    }
-
     this.textFilterDebounce = new Subject<string>()
 
     this.textFilterDebounce
@@ -1355,8 +1304,9 @@ export class FilterEditorComponent
     menu: FilterableDropdownComponent
   ) {
     menu.selectionModel.apply()
+    menu.selectionModel.options.load()
     this.activeFilter = { field, menu }
-    this.countsRequested.emit(field)
+    this.countsRequested.emit(this.activeFilter)
   }
 
   updateTextFilter(text, updateRules = true) {

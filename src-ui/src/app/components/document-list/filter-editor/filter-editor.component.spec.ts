@@ -16,7 +16,7 @@ import {
 } from '@ng-bootstrap/ng-bootstrap'
 import { NgSelectComponent, NgSelectModule } from '@ng-select/ng-select'
 import { provideUiTour } from 'ngx-ui-tour-ng-bootstrap'
-import { of, throwError } from 'rxjs'
+import { of, Subject, throwError } from 'rxjs'
 import { Correspondent } from 'src/app/data/correspondent'
 import { CustomField, CustomFieldDataType } from 'src/app/data/custom-field'
 import {
@@ -76,8 +76,8 @@ import { IfPermissionsDirective } from 'src/app/directives/if-permissions.direct
 import { CustomDatePipe } from 'src/app/pipes/custom-date.pipe'
 import { FilterPipe } from 'src/app/pipes/filter.pipe'
 import {
-  PermissionType,
   PermissionsService,
+  PermissionType,
 } from 'src/app/services/permissions.service'
 import { CorrespondentService } from 'src/app/services/rest/correspondent.service'
 import { CustomFieldsService } from 'src/app/services/rest/custom-fields.service'
@@ -217,13 +217,13 @@ describe('FilterEditorComponent', () => {
         {
           provide: TagService,
           useValue: {
-            listAll: () => of({ results: tags }),
+            listAll: jest.fn(() => of({ results: tags })),
           },
         },
         {
           provide: CorrespondentService,
           useValue: {
-            listAll: () => of({ results: correspondents }),
+            listAll: jest.fn(() => of({ results: correspondents })),
           },
         },
         {
@@ -2174,6 +2174,65 @@ describe('FilterEditorComponent', () => {
 
   // The rest
 
+  it('shows the filter bar immediately and loads only the opened menu once', () => {
+    const pending = new Subject<{ count: number; results: Tag[] }>()
+    const load = jest
+      .mocked(TestBed.inject(TagService).listAll)
+      .mockReturnValue(pending)
+    const other = TestBed.inject(CorrespondentService).listAll
+    const menus = fixture.debugElement.queryAll(
+      By.directive(FilterableDropdownComponent)
+    )
+    expect(menus).toHaveLength(4)
+    expect(load).not.toHaveBeenCalled()
+    const menu: FilterableDropdownComponent = menus[0].componentInstance
+    menu.dropdown.open()
+    fixture.detectChanges()
+    const status = () => menus[0].nativeElement.querySelector('[role="status"]')
+    expect(status().textContent).toContain('Loading')
+    expect(other).not.toHaveBeenCalled()
+    menu.dropdown.close()
+    menu.dropdown.open()
+    expect(load).toHaveBeenCalledTimes(1)
+    pending.next({ count: tags.length, results: tags })
+    pending.complete()
+    fixture.detectChanges()
+    expect(status()).toBeNull()
+    expect(menu.filteredItems).toMatchObject([{ id: null }, ...tags])
+    menu.dropdown.close()
+    menu.dropdown.open()
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves saved IDs while loading labels and supports retrying a failed menu', () => {
+    const pending = new Subject<{ count: number; results: Tag[] }>()
+    const load = jest
+      .spyOn(TestBed.inject(TagService), 'listAll')
+      .mockReturnValueOnce(pending)
+    const rule = { rule_type: FILTER_HAS_TAGS_ALL, value: '2' }
+    component.filterRules = [rule]
+    component.updateTextFilter('invoice')
+    expect(component.filterRules).toContainEqual(rule)
+    const tagsMenu = fixture.debugElement.query(
+      By.directive(FilterableDropdownComponent)
+    )
+    tagsMenu.componentInstance.dropdown.open()
+    fixture.detectChanges()
+    expect(
+      tagsMenu.nativeElement.querySelector('pngx-clearable-badge')
+    ).not.toBeNull()
+    expect(load).toHaveBeenCalledTimes(1)
+    pending.error(new Error('offline'))
+    fixture.detectChanges()
+    tagsMenu.nativeElement.querySelector('[role="alert"] button').click()
+    fixture.detectChanges()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(tagsMenu.nativeElement.querySelector('[role="alert"]')).toBeNull()
+    expect(component.tagSelectionModel.getSelectedItems()).toMatchObject([
+      tags[0],
+    ])
+  })
+
   it('refreshes invalidated counts only while the filter is open', () => {
     const requested = jest.spyOn(component.countsRequested, 'emit')
     const tagsMenu: FilterableDropdownComponent = fixture.debugElement.query(
@@ -2181,14 +2240,17 @@ describe('FilterEditorComponent', () => {
     ).componentInstance
     tagsMenu.dropdown.open()
     expect(requested).toHaveBeenCalledTimes(1)
-    expect(requested).toHaveBeenCalledWith('tags')
+    expect(requested).toHaveBeenCalledWith({ field: 'tags', menu: tagsMenu })
     component.selectionData = { selected_tags: [{ id: 22, document_count: 2 }] }
     expect(component.tagDocumentCounts).toEqual([{ id: 22, document_count: 2 }])
     tagsMenu.selectionModel.toggle(tags[0].id)
     component.selectionData = {}
     expect(component.tagDocumentCounts).toBeNull()
     expect(requested).toHaveBeenCalledTimes(2)
-    expect(requested).toHaveBeenLastCalledWith('tags')
+    expect(requested).toHaveBeenLastCalledWith({
+      field: 'tags',
+      menu: tagsMenu,
+    })
     tagsMenu.dropdown.close()
     component.selectionData = {}
     expect(requested).toHaveBeenCalledTimes(2)
