@@ -6,6 +6,7 @@ import {
   NumberSymbol,
 } from '@angular/common'
 import {
+  afterRenderEffect,
   Component,
   EventEmitter,
   inject,
@@ -303,6 +304,7 @@ export class CustomFieldsQueryDropdownComponent extends LoadingComponentWithPerm
   @ViewChild('dropdown') dropdown: NgbDropdown
 
   @ViewChildren(NgSelectComponent) fieldSelects!: QueryList<NgSelectComponent>
+  private readonly focusPending = signal(false)
 
   private _selectionModel: CustomFieldQueriesModel
 
@@ -413,26 +415,30 @@ export class CustomFieldsQueryDropdownComponent extends LoadingComponentWithPerm
     super()
     this.selectionModel = new CustomFieldQueriesModel()
     this.reset()
+    afterRenderEffect(() => {
+      if (this.focusPending() && this.fieldOptions.state() === 'ready') {
+        this.focusPending.set(false)
+        this.fieldSelects.first?.focus()
+      }
+    })
   }
 
   public onOpenChange(open: boolean) {
-    if (open) {
-      this.fieldOptions.load()
-      if (this.selectionModel.queries.length === 0) {
-        this.selectionModel.addInitialAtom()
-      }
-      if (
-        this.selectionModel.queries.length === 1 &&
+    if (!open) {
+      this.focusPending.set(false)
+      return
+    }
+    this.fieldOptions.load()
+    if (this.selectionModel.queries.length === 0) {
+      this.selectionModel.addInitialAtom()
+    }
+    this.focusPending.set(
+      this.selectionModel.queries.length === 1 &&
         (
           (this.selectionModel.queries[0] as CustomFieldQueryExpression)
             ?.value[0] as CustomFieldQueryAtom
         )?.field === null
-      ) {
-        setTimeout(() => {
-          this.fieldSelects.first?.focus()
-        }, 0)
-      }
-    }
+    )
   }
 
   public get isActive(): boolean {

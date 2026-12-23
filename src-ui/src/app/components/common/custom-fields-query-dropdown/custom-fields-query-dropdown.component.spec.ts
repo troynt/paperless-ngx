@@ -5,7 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { NgbDateAdapter, NgbDropdownModule } from '@ng-bootstrap/ng-bootstrap'
 import { NgSelectModule } from '@ng-select/ng-select'
-import { of } from 'rxjs'
+import { of, Subject } from 'rxjs'
 import { CustomField, CustomFieldDataType } from 'src/app/data/custom-field'
 import {
   CUSTOM_FIELD_QUERY_OPERATORS_BY_GROUP,
@@ -107,6 +107,26 @@ describe('CustomFieldsQueryDropdownComponent', () => {
     component.onOpenChange(true)
     expect(component.selectionModel.queries.length).toBe(1)
   })
+
+  it.each([true, false])(
+    'focuses delayed custom fields only if the menu stays open (open: %s)',
+    async (stayOpen) => {
+      const pending = new Subject<{ count: number; results: CustomField[] }>()
+      jest.mocked(customFieldsService.listAll).mockReturnValue(pending)
+      component.dropdown.open()
+      fixture.detectChanges()
+      await fixture.whenStable()
+      expect(component.fieldSelects.length).toBe(0)
+      if (!stayOpen) component.dropdown.close()
+      pending.next({ count: customFields.length, results: customFields })
+      pending.complete()
+      fixture.detectChanges()
+      await fixture.whenStable()
+      const input = fixture.nativeElement.querySelector('ng-select input')
+      expect(input).not.toBeNull()
+      expect(document.activeElement === input).toBe(stayOpen)
+    }
+  )
 
   it('should support reset the selection model', () => {
     component.selectionModel.addExpression()

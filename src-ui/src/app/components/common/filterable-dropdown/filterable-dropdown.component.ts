@@ -11,8 +11,10 @@ import {
   OnInit,
   Output,
   ViewChild,
+  afterRenderEffect,
   inject,
   signal,
+  untracked,
 } from '@angular/core'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import {
@@ -879,6 +881,7 @@ export class FilterableDropdownComponent
   }
 
   readonly modelIsDirty = signal(false)
+  private readonly menuOpen = signal(false)
 
   private keyboardIndex: number
 
@@ -898,6 +901,12 @@ export class FilterableDropdownComponent
 
   constructor() {
     super()
+    afterRenderEffect(() => {
+      // The viewport is zero-height until the lazy options render.
+      if (this.menuOpen() && !this.waitingForOptions) {
+        untracked(() => this.buttonsViewport?.checkViewportSize())
+      }
+    })
     this.selectionModelChange.subscribe((updatedModel) => {
       this.modelIsDirty.set(updatedModel.isDirty())
     })
@@ -942,13 +951,13 @@ export class FilterableDropdownComponent
   }
 
   dropdownOpenChange(open: boolean): void {
+    this.menuOpen.set(open)
     if (open) {
       // Dont let a create modal close this
       if (this.creating()) return
 
       setTimeout(() => {
-        this.listFilterTextInput?.nativeElement.focus()
-        this.buttonsViewport?.checkViewportSize()
+        if (this.menuOpen()) this.listFilterTextInput?.nativeElement.focus()
       }, 0)
       if (this.editing) {
         this.selectionModel.reset()

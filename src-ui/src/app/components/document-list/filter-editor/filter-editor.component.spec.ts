@@ -2204,6 +2204,34 @@ describe('FilterEditorComponent', () => {
     expect(load).toHaveBeenCalledTimes(1)
   })
 
+  it('fills the visible viewport when a long list arrives after opening', () => {
+    const pending = new Subject<{ count: number; results: Tag[] }>()
+    jest.mocked(TestBed.inject(TagService).listAll).mockReturnValue(pending)
+    const menu: FilterableDropdownComponent = fixture.debugElement.query(
+      By.directive(FilterableDropdownComponent)
+    ).componentInstance
+    const viewport = menu.buttonsViewport
+    const element = viewport.elementRef.nativeElement
+    Object.defineProperty(element, 'clientHeight', {
+      get: () => parseInt(element.style.height, 10),
+    })
+    menu.dropdown.open()
+    tick()
+    expect(viewport.getViewportSize()).toBe(0)
+
+    const results = Array.from({ length: 40 }, (_, index) => ({
+      id: index + 1,
+      name: `Tag ${index + 1}`,
+    }))
+    pending.next({ count: results.length, results })
+    pending.complete()
+    fixture.detectChanges()
+    expect(viewport.getViewportSize()).toBe(400)
+    expect(
+      viewport.getRenderedRange().end * menu.FILTERABLE_BUTTON_HEIGHT_PX
+    ).toBeGreaterThanOrEqual(400)
+  })
+
   it('preserves saved IDs while loading labels and supports retrying a failed menu', () => {
     const pending = new Subject<{ count: number; results: Tag[] }>()
     const load = jest

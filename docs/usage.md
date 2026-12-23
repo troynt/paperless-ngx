@@ -83,8 +83,10 @@ document list also includes a search bar that allows you to search for documents
 by title, ASN, and use advanced search syntax.
 
 The filter bar appears immediately. Opening a filter loads its options and
-shows a loading indicator while you wait. Active saved filters also load
-their labels. Tag, correspondent, document type and storage path counts
+shows a loading indicator while you wait. In an empty custom field filter,
+the first selector gets focus when the options are ready, unless you close
+the menu. Active saved filters also load their labels.
+Tag, correspondent, document type and storage path counts
 reflect all documents matching your current search and filters.
 Changing pages or sorting the list reuses those counts. If you change a
 filter while its menu is open, the counts and item order update in place.
