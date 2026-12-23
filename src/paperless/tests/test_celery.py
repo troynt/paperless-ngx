@@ -43,6 +43,8 @@ from paperless.celery import app
 
 app.loader.import_default_modules()
 expected = {
+    "documents.workflow_batches.process_batch",
+    "documents.workflow_batches.recover_workflows",
     "documents.bulk_edit.delete",
     "documents.bulk_edit.restore_archive_serial_numbers_task",
     "documents.signals.handlers.process_cf_select_update",

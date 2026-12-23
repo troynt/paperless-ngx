@@ -33,6 +33,7 @@ from django.conf import settings
 from django.contrib.auth.models import Group
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.core.paginator import Paginator
 from django.db import connections
 from django.db import transaction
 from django.db.migrations.loader import MigrationLoader
@@ -108,6 +109,7 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 from rest_framework.viewsets import ViewSet
 
 from documents import bulk_edit
+from documents import workflow_batches
 from documents.bulk_download import ArchiveOnlyStrategy
 from documents.bulk_download import OriginalAndArchiveStrategy
 from documents.bulk_download import OriginalsOnlyStrategy
@@ -177,6 +179,7 @@ from documents.models import Tag
 from documents.models import UiSettings
 from documents.models import Workflow
 from documents.models import WorkflowAction
+from documents.models import WorkflowBatch
 from documents.models import WorkflowTrigger
 from documents.parsers import PageImageFormat
 from documents.parsers import ParseError
@@ -3151,13 +3154,20 @@ class DocumentSelectionMixin:
             user=user,
             filters=filters,
         )
-        if search_filtered_ids is not None:
+        # For large searches stream the permitted IDs in queryset order, rather
+        # than putting every search hit or exclusion into a single SQL IN list.
+        excluded = set(validated_data.get("excluded_documents", ()))
+        if search_filtered_ids is not None and len(search_filtered_ids) <= 500:
             filtered_documents = filtered_documents.filter(pk__in=search_filtered_ids)
-        if validated_data.get("excluded_documents"):
-            filtered_documents = filtered_documents.exclude(
-                pk__in=validated_data["excluded_documents"],
+            search_filtered_ids = None
+        hits = set(search_filtered_ids) if search_filtered_ids is not None else None
+        return [
+            pk
+            for pk in filtered_documents.values_list("pk", flat=True).iterator(
+                chunk_size=500,
             )
-        return list(filtered_documents.values_list("pk", flat=True))
+            if pk not in excluded and (hits is None or pk in hits)
+        ]
 
 
 def queue_bulk_operation(
@@ -3185,6 +3195,10 @@ def queue_bulk_operation(
     if method.__name__ in TRIGGER_SOURCE_OPERATIONS:
         final_parameters["trigger_source"] = trigger_source
     signature(method).bind(documents, **final_parameters)
+    if method == bulk_edit.run_workflow and len(documents) > 1:
+        task_id = workflow_batches.enqueue(user, documents, parameters, trigger_source)
+        return Response({"result": "OK", "task_id": task_id})
+
     task = execute_bulk_operation.apply_async(
         kwargs={
             "operation": method.__name__,
@@ -4919,6 +4933,65 @@ class TasksViewSet(ReadOnlyModelViewSet[PaperlessTask]):
             raise ValidationError(filterset.errors)
         return filterset.qs
 
+    @extend_schema(
+        methods=["GET"],
+        parameters=[OpenApiParameter("page", int)],
+        responses=inline_serializer(
+            name="WorkflowFailures",
+            fields={
+                "count": serializers.IntegerField(),
+                "results": inline_serializer(
+                    name="WorkflowFailure",
+                    many=True,
+                    fields={
+                        "document_id": serializers.IntegerField(),
+                        "message": serializers.CharField(),
+                    },
+                ),
+            },
+        ),
+    )
+    @extend_schema(
+        methods=["POST"],
+        request=inline_serializer(
+            name="WorkflowControl",
+            fields={
+                "action": serializers.ChoiceField(
+                    choices=tuple(workflow_batches.CONTROLS),
+                ),
+            },
+        ),
+        responses=inline_serializer(
+            name="WorkflowControlResult",
+            fields={"result": serializers.CharField()},
+        ),
+    )
+    @action(detail=True, methods=["get", "post"], permission_classes=[IsAuthenticated])
+    def workflow(self, request: Request, pk: str | None = None) -> Response:
+        if not request.user.has_perm("documents.view_paperlesstask"):
+            raise PermissionDenied
+        task = get_object_or_404(self.get_queryset(), pk=pk, owner=request.user)
+        if task.input_data.get("operation") != "run_workflow" or not (
+            task.result_data or {}
+        ).get("progress"):
+            raise NotFound
+        if request.method == "POST":
+            if not isinstance(request.data, dict):
+                raise ValidationError("Expected a workflow action.")
+            workflow_batches.control(
+                task.pk,
+                cast("User", request.user),
+                request.data.get("action"),
+            )
+            return Response({"result": "OK"})
+
+        failures = task.workflowfailure_set.order_by("document_id").values(
+            "document_id",
+            "message",
+        )
+        page = Paginator(failures, 25).get_page(request.query_params.get("page", 1))
+        return Response({"count": page.paginator.count, "results": list(page)})
+
     @action(
         methods=["post"],
         detail=False,
@@ -4936,7 +5009,10 @@ class TasksViewSet(ReadOnlyModelViewSet[PaperlessTask]):
         else:
             task_ids = serializer.validated_data.get("tasks")
             tasks = queryset.filter(id__in=task_ids)
-        count = tasks.update(acknowledged=True)
+        # Hiding a paused run would also hide its only resume control.
+        count = tasks.exclude(
+            pk__in=WorkflowBatch.objects.values("task_id"),
+        ).update(acknowledged=True)
         return Response({"result": count})
 
     def get_permissions(self):

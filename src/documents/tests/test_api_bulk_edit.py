@@ -21,6 +21,7 @@ from documents.models import Tag
 from documents.models import Workflow
 from documents.models import WorkflowAction
 from documents.models import WorkflowTrigger
+from documents.serialisers import DocumentSelectionSerializer
 from paperless_testing.dirs import DirectoriesMixin
 from paperless_testing.factories import DocumentFactory
 from paperless_testing.factories import OcrTemplateFactory
@@ -1007,6 +1008,34 @@ class TestBulkEditAPI(DirectoriesMixin, APITestCase):
         }
         self.assertCountEqual(args[0], [first_duplicate.id, second_duplicate.id])
         self.assertEqual(kwargs["storage_path"], self.sp1.id)
+
+    def test_explicit_selection_validates_once(self) -> None:
+        serializer = DocumentSelectionSerializer(data={"documents": [self.doc1.pk]})
+        with self.assertNumQueries(1):
+            serializer.is_valid(raise_exception=True)
+
+    @mock.patch("documents.search.get_backend")
+    @mock.patch("documents.serialisers.bulk_edit.set_storage_path")
+    def test_large_search_intersects_visible_documents(self, method, backend) -> None:
+        self.setup_mock(method, "set_storage_path")
+        backend.return_value.search_ids.return_value = [
+            self.doc1.pk,
+            self.doc2.pk,
+            *range(10000, 12000),
+        ]
+        response = self.client.post(
+            "/api/documents/bulk_edit/",
+            {
+                "all": True,
+                "filters": {"text": "example"},
+                "excluded_documents": [self.doc2.pk],
+                "method": "set_storage_path",
+                "parameters": {"storage_path": self.sp1.pk},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(method.call_args.args[0], [self.doc1.pk])
 
     @mock.patch("documents.search.get_backend")
     @mock.patch("documents.serialisers.bulk_edit.set_storage_path")

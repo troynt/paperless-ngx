@@ -99,3 +99,5 @@ class StatusConsumer(AsyncWebsocketConsumer):
             await self.close()
         else:
             await self.send(json.dumps(event))
+
+    bulk_operation_progress = bulk_operation_status

@@ -108,12 +108,16 @@ def execute_email_action(
     logging_group,
     original_file: Path,
     trigger_type: WorkflowTrigger.WorkflowTriggerType,
+    *,
+    raise_on_error: bool = False,
 ) -> None:
     """
     Execute an email action for a workflow.
     """
 
     if not settings.EMAIL_ENABLED:
+        if raise_on_error:
+            raise RuntimeError("Email backend has not been configured")
         logger.error(
             "Email backend has not been configured, cannot send email notifications",
             extra={"group": logging_group},
@@ -195,11 +199,15 @@ def execute_email_action(
             to=action.email.to.split(","),
             attachments=attachments,
         )
+        if raise_on_error and not n_messages:
+            raise RuntimeError("Email backend did not send the notification")
         logger.debug(
             f"Sent {n_messages} notification email(s) to {action.email.to}",
             extra={"group": logging_group},
         )
     except Exception as e:
+        if raise_on_error:
+            raise
         logger.exception(
             f"Error occurred sending notification email: {e}",
             extra={"group": logging_group},
@@ -212,7 +220,9 @@ def execute_webhook_action(
     context: dict,
     logging_group,
     original_file: Path,
-):
+    *,
+    raise_on_error: bool = False,
+) -> None:
     try:
         data = {}
         if action.webhook.use_params:
@@ -234,6 +244,8 @@ def execute_webhook_action(
                             custom_fields=context["custom_fields"],
                         )
                 except Exception as e:
+                    if raise_on_error:
+                        raise
                     logger.error(
                         f"Error occurred parsing webhook params: {e}",
                         extra={"group": logging_group},
@@ -258,6 +270,8 @@ def execute_webhook_action(
             try:
                 headers = {str(k): str(v) for k, v in action.webhook.headers.items()}
             except Exception as e:
+                if raise_on_error:
+                    raise
                 logger.error(
                     f"Error occurred parsing webhook headers: {e}",
                     extra={"group": logging_group},
@@ -288,6 +302,8 @@ def execute_webhook_action(
             extra={"group": logging_group},
         )
     except Exception as e:
+        if raise_on_error:
+            raise
         logger.exception(
             f"Error occurred sending webhook: {e}",
             extra={"group": logging_group},

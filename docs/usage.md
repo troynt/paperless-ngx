@@ -626,6 +626,28 @@ only if the document matches its trigger filters.
 Manual runs happen in the background. As with scheduled workflows, the document list is not refreshed automatically when
 they finish, so you may need to reload the list to see the results.
 
+For multiple documents, **Tasks** shows one entry for the entire selection. Search by workflow name to find the run.
+Paperless saves the selected IDs in groups of up to 500 and records progress after each document.
+**Applied** means the workflow matched and ran;
+it does not confirm delivery of a separate background action such as a webhook. **Skipped** includes documents
+that did not match the filters or are no longer available.
+
+The person who started the run can view failure details, pause, resume or cancel it from **Tasks**.
+Dismissal leaves unfinished workflows visible so they can be resumed or cancelled.
+The current document may finish; cancelling does not undo changes. Each batch checks permissions and uses
+the current workflow definition.
+If the workflow becomes unavailable or permissions change, correct the problem before resuming.
+
+Paperless uses the task scheduler (Celery beat) to recover unfinished work. After a worker disappears, recovery
+can take up to the configured worker timeout plus two minutes. If the worker stopped between documents, the
+next document runs normally. If it stopped during a document, Paperless lists that document as a failure
+because some actions may already have taken effect. The estimated time remaining excludes the recovery wait.
+
+Failed email sends and errors queueing webhooks appear in the failure list. This does not include later delivery
+failures from a webhook that was queued successfully. Review failures before choosing **Retry failed**: retrying
+runs the whole workflow again, which can repeat emails or webhooks. Failure details remain visible until the
+workflow succeeds on that document. A document that no longer matches the filters stays on the failure list.
+
 ### Workflow Actions
 
 #### Types {#workflow-action-types}

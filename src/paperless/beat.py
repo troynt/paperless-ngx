@@ -9,6 +9,7 @@ from django.utils import timezone
 from kombu import Producer
 
 from documents.models import PendingIndexUpdate
+from documents.models import WorkflowBatch
 from documents.models import WorkflowTrigger
 from documents.tasks import has_automatic_matching_items
 from documents.workflows.utils import get_workflows_for_trigger
@@ -20,6 +21,8 @@ logger = logging.getLogger("paperless.beat")
 
 def _is_configured(task: str) -> bool:
     match task:
+        case "documents.workflow_batches.recover_workflows":
+            return WorkflowBatch.objects.filter(recover_at__lte=timezone.now()).exists()
         case "documents.tasks.drain_search_index":
             return PendingIndexUpdate.objects.filter(
                 ready_at__lte=timezone.now(),

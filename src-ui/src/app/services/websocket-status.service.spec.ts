@@ -452,6 +452,30 @@ describe('ConsumerStatusService', () => {
     expect(received).toHaveBeenCalledWith(data)
   })
 
+  it('sends bulk progress only to progress subscribers, even for a terminal state', () => {
+    const progress = jest.fn()
+    const completed = jest.fn()
+    websocketStatusService.onBulkOperationProgress().subscribe(progress)
+    websocketStatusService.onBulkOperationStatus().subscribe(completed)
+    const data = {
+      task_id: 'bulk-task',
+      progress: {
+        state: 'completed_with_errors',
+        processed: 4,
+        applied: 2,
+        skipped: 1,
+        failed: 1,
+        updated_at: '2026-02-17T00:00:00Z',
+        elapsed_seconds: 5,
+      },
+    }
+    websocketStatusService.connect()
+    server.send({ type: 'bulk_operation_progress', data })
+    websocketStatusService.disconnect()
+    expect(progress).toHaveBeenCalledWith(data)
+    expect(completed).not.toHaveBeenCalled()
+  })
+
   it('should ignore keep-alive heartbeat messages from the server', () => {
     let updated = false
     let deleted = false

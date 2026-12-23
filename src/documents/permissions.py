@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from itertools import batched
 from typing import Any
 from typing import ClassVar
 from typing import Final
@@ -787,6 +788,24 @@ def has_document_operation_permissions(
     if user.is_superuser:
         return True
 
+    if method == bulk_edit.run_workflow:
+        if not user.has_perm("documents.change_document"):
+            return False
+        # Only owned or unowned roots qualify, even with an object grant.
+        # Both already satisfy permitted_document_ids. Ignore trashed rows
+        # just as the runner does, since they can disappear after queueing.
+        for ids in batched(documents, 500):
+            documents_to_check = Document.objects.filter(pk__in=ids)
+            if (
+                annotate_authorizing_fields(documents_to_check, "root_document")
+                .exclude(
+                    Q(authorizing_owner=user.pk) | Q(authorizing_owner__isnull=True),
+                )
+                .exists()
+            ):
+                return False
+        return True
+
     root_docs = {
         get_root_document(doc)
         for doc in Document.objects.select_related(
@@ -821,7 +840,6 @@ def has_document_operation_permissions(
                 bulk_edit.edit_pdf,
                 bulk_edit.merge_as_versions,
                 bulk_edit.remove_password,
-                bulk_edit.run_workflow,
             ]
         )
         or (

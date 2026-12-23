@@ -33,6 +33,32 @@ export enum PaperlessTaskStatus {
   Revoked = 'revoked',
 }
 
+export interface WorkflowProgress {
+  state:
+    | 'queued'
+    | 'running'
+    | 'paused'
+    | 'interrupted'
+    | 'completed'
+    | 'completed_with_errors'
+    | 'cancelled'
+    | 'failed'
+  processed: number
+  applied: number
+  skipped: number
+  failed: number
+  updated_at: string
+  retry_pending?: number
+  elapsed_seconds: number
+}
+
+export type WorkflowAction = 'pause' | 'resume' | 'cancel' | 'retry'
+
+export interface WorkflowFailure {
+  document_id: number
+  message: string
+}
+
 export interface PaperlessTask extends ObjectWithId {
   task_id: string
   task_type: PaperlessTaskType
@@ -47,7 +73,7 @@ export interface PaperlessTask extends ObjectWithId {
   duration_seconds?: number
   wait_time_seconds?: number
   input_data: Record<string, any>
-  result_data?: Record<string, any>
+  result_data?: Record<string, any> & { progress?: WorkflowProgress }
   related_document_ids: number[]
   acknowledged: boolean
   owner?: number

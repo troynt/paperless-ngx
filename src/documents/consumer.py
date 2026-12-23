@@ -92,12 +92,15 @@ class WorkflowTriggerPlugin(
         """
         Get overrides from matching workflows
         """
-        overrides, msg = run_workflows(
+        result = run_workflows(
             trigger_type=WorkflowTrigger.WorkflowTriggerType.CONSUMPTION,
             document=self.input_doc,
             logging_group=None,
             overrides=DocumentMetadataOverrides(),
         )
+        if not isinstance(result, tuple):
+            raise ConsumerError("Consumption workflow did not return metadata")
+        overrides, msg = result
         if overrides:
             self.metadata.update(overrides)
         return msg
