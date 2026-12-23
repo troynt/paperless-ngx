@@ -10,6 +10,7 @@ import {
 } from '@angular/core'
 import { Tag } from 'src/app/data/tag'
 import { SETTINGS_KEYS } from 'src/app/data/ui-settings'
+import { PageMetadataService } from 'src/app/services/page-metadata.service'
 import {
   PermissionAction,
   PermissionsService,
@@ -29,6 +30,7 @@ const COLLAPSE_BELOW_EM = 1.5
   styleUrls: ['./tag.component.scss'],
 })
 export class TagComponent {
+  private readonly page = inject(PageMetadataService, { optional: true })
   private readonly permissionsService = inject(PermissionsService)
   private readonly tagService = inject(TagService)
   private readonly settingsService = inject(SettingsService)
@@ -62,17 +64,27 @@ export class TagComponent {
   )
 
   constructor() {
-    effect(() => {
+    effect((onCleanup) => {
       const tagID = this.tagID()
       if (tagID && this.canViewTags) {
-        this.tagService.getCached(tagID).subscribe((tag) => {
+        if (this.page) {
+          const sub = this.page.tags.subscribe((tags) => {
+            this.tag.set(tags.get(tagID))
+            this.ancestors.set(getTagAncestors(tagID, tags))
+          })
+          onCleanup(() => sub.unsubscribe())
+          return
+        }
+        const sub = this.tagService.getCached(tagID).subscribe((tag) => {
           this.tag.set(tag)
         })
+        onCleanup(() => sub.unsubscribe())
       }
     })
 
     // ancestors for split badges, from either tagID or a passed-in tag
     effect(() => {
+      if (this.page && this.tagID()) return
       const id = this.tagID() || this.tag()?.id
       if (!this.split() || !id || !this.canViewTags) {
         this.ancestors.set([])

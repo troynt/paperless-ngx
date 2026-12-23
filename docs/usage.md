@@ -92,7 +92,14 @@ Tag, correspondent, document type and storage path counts
 reflect all documents matching your current search and filters.
 Changing pages or sorting the list reuses those counts unless the number
 of matching documents changes. If you change a filter while its menu is
-open, the counts and item order update in place.
+open, the counts update in place.
+
+Tags, correspondents, document types and storage paths load 50 choices at
+a time. Scroll or choose **Load more** to continue. Selected and recently
+used items appear first when browsing the top level. Type to search across
+all pages, including synonyms. Use the arrow beside a tag to browse its
+children, or search directly for a nested tag. Clear the search to return
+to the previous list. Document rows load the labels for their page separately.
 
 ### Document Detail
 

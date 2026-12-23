@@ -1,6 +1,7 @@
 import { inject, Pipe, PipeTransform } from '@angular/core'
 import { catchError, map, Observable, of } from 'rxjs'
 import { MatchingModel } from '../data/matching-model'
+import { PageMetadataService } from '../services/page-metadata.service'
 import {
   PermissionAction,
   PermissionsService,
@@ -12,6 +13,7 @@ import { AbstractNameFilterService } from '../services/rest/abstract-name-filter
   name: 'objectName',
 })
 export abstract class ObjectNamePipe implements PipeTransform {
+  private readonly page = inject(PageMetadataService, { optional: true })
   protected permissionsService = inject(PermissionsService)
   protected permissionType: PermissionType
   protected objectService = inject<AbstractNameFilterService<MatchingModel>>(
@@ -32,6 +34,12 @@ export abstract class ObjectNamePipe implements PipeTransform {
         this.permissionType
       )
     ) {
+      const names = this.page?.names[this.permissionType]
+      if (names) {
+        return names.pipe(
+          map((items) => items.get(obejctId)?.name ?? $localize`Private`)
+        )
+      }
       return this.objectService.listAll().pipe(
         map((objects) => {
           this.objects = objects.results

@@ -30,7 +30,7 @@
       }
       <div class="list-group-item">
         <div class="input-group input-group-sm">
-          <input class="form-control" type="text" spellcheck="false" [(ngModel)]="filterText" [placeholder]="filterPlaceholder" (keyup.enter)="listFilterEnter()" #listFilterTextInput>
+          <input class="form-control" type="text" spellcheck="false" [ngModel]="filterText" (ngModelChange)="search($event)" [placeholder]="filterPlaceholder" (keyup.enter)="listFilterEnter()" #listFilterTextInput>
           @if (!waitingForOptions && loadingCounts()) {
             <span class="input-group-text" role="status">
               <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
@@ -39,10 +39,16 @@
           }
         </div>
       </div>
-      @if (selectionModel.options?.state() === 'error') {
+      @let remote = selectionModel.paged;
+      @if (remote?.currentParent && !remote.searching) {
+        <button class="list-group-item list-group-item-action text-start small" type="button" (click)="browse(remote.currentParent.parent ?? null)">
+          <pngx-bs-icon name="chevron-left"></pngx-bs-icon> {{remote.path(remote.currentParent)}}
+        </button>
+      }
+      @if (selectionModel.options?.state() === 'error' || remote?.countError()) {
         <div class="list-group-item text-danger small" role="alert">
           <span i18n>Could not load options.</span>
-          <button type="button" class="btn btn-link btn-sm" (click)="selectionModel.options.load()" i18n>Retry</button>
+          <button type="button" class="btn btn-link btn-sm" (click)="remote ? remote.retry() : selectionModel.options.load()" i18n>Retry</button>
         </div>
       } @else if (waitingForOptions || (editing && countsPending)) {
         <div class="list-group-item small d-flex align-items-center gap-2" role="status">
@@ -51,9 +57,10 @@
         </div>
       }
       @if (selectionModel.items) {
-        <cdk-virtual-scroll-viewport class="items" [itemSize]="FILTERABLE_BUTTON_HEIGHT_PX" #buttonsViewport [style.height.px]="scrollViewportHeight">
-          <div *cdkVirtualFor="let item of filteredItems; trackBy: trackByItem; let i = index">
-            <pngx-toggleable-dropdown-button
+        <cdk-virtual-scroll-viewport class="items" (scroll)="loadMore()" [itemSize]="FILTERABLE_BUTTON_HEIGHT_PX" #buttonsViewport [style.height.px]="scrollViewportHeight">
+          <div class="d-flex" *cdkVirtualFor="let item of filteredItems; trackBy: trackByItem; let i = index">
+            <pngx-toggleable-dropdown-button class="flex-grow-1"
+              [attr.title]="remote && item.id ? remote.path(item) : null"
               [item]="item"
               [hideCount]="countsPending || hideCount(item)"
               [opacifyCount]="!editing"
@@ -63,8 +70,23 @@
               (exclude)="excludeClicked(item.id)"
               [disabled]="disabled || (editing && countsPending)">
             </pngx-toggleable-dropdown-button>
+            @if (remote && item.has_children) {
+              <button class="btn btn-sm btn-outline-secondary" type="button" (click)="browse(item.id)" aria-label="Browse children of {{item.name}}" i18n-aria-label>
+                <pngx-bs-icon name="chevron-right"></pngx-bs-icon>
+              </button>
+            }
           </div>
         </cdk-virtual-scroll-viewport>
+      }
+      @if (remote?.page()?.next && remote.state() !== 'error') {
+        <button class="list-group-item list-group-item-action small" type="button" [disabled]="remote.state() === 'loading'" (click)="remote.load(true)">
+          @if (remote.state() === 'loading') {
+            <span class="spinner-border spinner-border-sm" role="status"></span>
+          }
+          <span i18n>Load more</span>
+        </button>
+      } @else if (remote?.state() === 'ready' && !editing && !filteredItems.length) {
+        <div class="list-group-item small" i18n>No matches</div>
       }
       @if (editing && !waitingForOptions) {
         @if (filteredItems.length === 0 && createRef !== undefined && filterText?.length > 0) {

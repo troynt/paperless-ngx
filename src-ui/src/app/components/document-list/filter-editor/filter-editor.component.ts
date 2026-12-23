@@ -101,7 +101,6 @@ import {
   CustomFieldQueryExpression,
 } from 'src/app/utils/custom-field-query-element'
 import { filterRulesDiffer } from 'src/app/utils/filter-rules'
-import { flattenTags } from 'src/app/utils/flatten-tags'
 import {
   CustomFieldQueriesModel,
   CustomFieldsQueryDropdownComponent,
@@ -433,19 +432,21 @@ export class FilterEditorComponent
     )
   }
 
-  tagSelectionModel = new FilterableDropdownSelectionModel(true, () =>
-    this.tagService.listAll().pipe(map(({ results }) => flattenTags(results)))
+  tagSelectionModel = new FilterableDropdownSelectionModel(
+    true,
+    this.tagService
   )
   correspondentSelectionModel = new FilterableDropdownSelectionModel(
     false,
-    () =>
-      this.correspondentService.listAll().pipe(map(({ results }) => results))
+    this.correspondentService
   )
-  documentTypeSelectionModel = new FilterableDropdownSelectionModel(false, () =>
-    this.documentTypeService.listAll().pipe(map(({ results }) => results))
+  documentTypeSelectionModel = new FilterableDropdownSelectionModel(
+    false,
+    this.documentTypeService
   )
-  storagePathSelectionModel = new FilterableDropdownSelectionModel(false, () =>
-    this.storagePathService.listAll().pipe(map(({ results }) => results))
+  storagePathSelectionModel = new FilterableDropdownSelectionModel(
+    false,
+    this.storagePathService
   )
   customFieldQueriesModel = new CustomFieldQueriesModel()
 
@@ -1243,7 +1244,10 @@ export class FilterEditorComponent
         model.hasSelection &&
         this.permissionsService.currentUserCan(PermissionAction.View, type)
       ) {
-        model.options.load()
+        model.paged.resolve([
+          ...model.filterIds(ToggleableItemState.Selected),
+          ...model.filterIds(ToggleableItemState.Excluded),
+        ])
       }
     }
   }
@@ -1309,10 +1313,16 @@ export class FilterEditorComponent
   }
 
   loadFilter(field: FilterCountField, menu: FilterableDropdownComponent) {
-    menu.selectionModel.options.load()
-    if (!menu.loadingCounts() && menu.countsPending) {
+    const options = menu.selectionModel.paged
+    if (!options.changed.observed) {
+      options.changed
+        .pipe(takeUntil(this.unsubscribeNotifier))
+        .subscribe(() => this.countsRequested.emit({ field, menu }))
+    }
+    if (options.state() === 'ready' && !menu.loadingCounts()) {
       this.countsRequested.emit({ field, menu })
     }
+    options.load()
   }
 
   updateTextFilter(text, updateRules = true) {

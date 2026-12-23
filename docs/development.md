@@ -152,7 +152,10 @@ From `src/`, run the opt-in benchmark against Django's test database:
 uv run pytest -o addopts= -qs --no-migrations paperless_testing/benchmark_tags.py
 ```
 
-It creates 200 root tags, 800 children and 4,000 documents. For each API v10
+It creates 200 root tags, 800 children and 4,000 documents. It compares
+uncompressed JSON bytes for the full list without counts, the first 50
+options and a lookup of 25 child labels with their visible ancestors.
+For each timed API v10
 request it reports the median of seven warm, in-process requests and counts SQL
 queries separately. Compare runs on the same machine and database backend.
 The measurements include JSON rendering but exclude setup and network latency.
