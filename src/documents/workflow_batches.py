@@ -57,8 +57,8 @@ def _result(task: PaperlessTask) -> dict[str, Any]:
     return task.result_data
 
 
-def _notify(task: PaperlessTask) -> None:
-    if task.is_complete:
+def _notify(task: PaperlessTask, *, progress_only: bool = False) -> None:
+    if task.is_complete and not progress_only:
         _send_bulk_operation_status(task)
     layer = get_channel_layer()
     if task.owner_id and layer:
@@ -170,6 +170,9 @@ def control(task_id: int, user: User, action: object) -> None:
     if not isinstance(action, str) or progress["state"] not in CONTROLS.get(action, ()):
         raise ValidationError("Invalid action for the current workflow state.")
     result.pop("error_message", None)
+    if task.is_complete:
+        # A resumed failure or explicit retry keeps the same public task ID.
+        result["attempt"] = result.get("attempt", 1) + 1
     if action == "retry":
         failures = task.workflowfailure_set.order_by("document_id")
         _create_batches(task, failures.values_list("document_id", flat=True).iterator())
@@ -304,7 +307,9 @@ def _checkpoint(
     state = progress["state"]
     if state == "cancelled":
         batch.delete()
+        progress["updated_at"] = timezone.now().isoformat()
         task.save(update_fields=["result_data"])
+        transaction.on_commit(partial(_notify, task, progress_only=True), robust=True)
         return False
 
     if batch.position == len(batch.document_ids):

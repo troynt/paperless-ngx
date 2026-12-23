@@ -1062,6 +1062,11 @@ def _send_bulk_operation_status(task: PaperlessTask | None) -> None:
                     "task_id": task.task_id,
                     "status": task.status,
                     "operation": task.input_data["operation"],
+                    **(
+                        {"attempt": result_data["attempt"]}
+                        if "attempt" in result_data
+                        else {}
+                    ),
                     "error": result_data.get("error_message")
                     or result_data.get("reason", ""),
                 },

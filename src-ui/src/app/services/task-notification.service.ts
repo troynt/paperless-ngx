@@ -45,13 +45,14 @@ export class TaskNotificationService implements OnDestroy {
   }
 
   complete(result: BulkOperationStatus) {
+    const previous = this.completed.get(result.task_id)
     if (
       ![
         PaperlessTaskStatus.Success,
         PaperlessTaskStatus.Failure,
         PaperlessTaskStatus.Revoked,
       ].includes(result.status) ||
-      this.completed.has(result.task_id)
+      (previous && (previous.attempt ?? 1) >= (result.attempt ?? 1))
     )
       return
 

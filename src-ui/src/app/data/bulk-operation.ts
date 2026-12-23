@@ -9,6 +9,7 @@ export interface BulkOperationStatus {
   task_id: string
   operation: string
   status: PaperlessTaskStatus
+  attempt?: number
   error?: string
 }
 

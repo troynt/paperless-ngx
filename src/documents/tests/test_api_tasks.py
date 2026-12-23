@@ -170,8 +170,11 @@ class TestGetTasksV10:
         }
 
     def test_filter_by_task_name(self, admin_client: APIClient) -> None:
-        """?name= searches task filenames, task types, and trigger sources."""
+        """?name= searches filenames, workflows, task types, and trigger sources."""
         filename_task = PaperlessTaskFactory(input_data={"filename": "invoice-123.pdf"})
+        workflow_task = PaperlessTaskFactory(
+            input_data={"workflow_name": "File receipts"},
+        )
         type_task = PaperlessTaskFactory(task_type=PaperlessTask.TaskType.SANITY_CHECK)
         source_task = PaperlessTaskFactory(
             trigger_source=PaperlessTask.TriggerSource.EMAIL_CONSUME,
@@ -183,6 +186,10 @@ class TestGetTasksV10:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["count"] == 1
         assert response.data["results"][0]["task_id"] == filename_task.task_id
+
+        response = admin_client.get(ENDPOINT, {"name": "RECEIPT"})
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["task_id"] == workflow_task.task_id
 
         response = admin_client.get(ENDPOINT, {"name": "sanity"})
 

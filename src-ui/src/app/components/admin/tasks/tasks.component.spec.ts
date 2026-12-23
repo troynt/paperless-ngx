@@ -1074,6 +1074,7 @@ describe('TasksComponent', () => {
       })
       fixture.detectChanges()
       expect(buttons()).toHaveLength(0)
+      expect(panel().textContent).not.toContain('Show failures')
     })
 
     it('posts once by numeric task id and reloads even if auto refresh is off', () => {

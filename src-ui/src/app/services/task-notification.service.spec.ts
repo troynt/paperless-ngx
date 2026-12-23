@@ -140,6 +140,21 @@ describe('TaskNotificationService', () => {
     expect(popups).toHaveLength(1)
   })
 
+  it('replaces a failed workflow outcome only for a newer attempt', () => {
+    const failed = result(PaperlessTaskStatus.Failure)
+    const retried = { ...result(), attempt: 2 }
+    service.complete(failed)
+    service.complete(retried)
+    service.complete(retried)
+    service.complete(failed)
+    expect(popups.map((toast) => toast.level)).toEqual([
+      ToastLevel.Error,
+      ToastLevel.Success,
+    ])
+    expect(notifications).toHaveLength(1)
+    expect(notifications[0].level).toBe(ToastLevel.Success)
+  })
+
   it('keeps concurrent task notifications separate', () => {
     service.showQueued('task-1', 'First queued')
     service.showQueued('task-2', 'Second queued')

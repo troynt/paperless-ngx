@@ -1106,6 +1106,7 @@ class PaperlessTaskFilterSet(FilterSet):
 
         return queryset.filter(
             Q(input_data__filename__icontains=value)
+            | Q(input_data__workflow_name__icontains=value)
             | Q(task_type__in=matching_task_types)
             | Q(trigger_source__in=matching_trigger_sources),
         )

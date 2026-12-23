@@ -16,6 +16,7 @@ from documents.models import WorkflowRun
 from documents.models import WorkflowTrigger
 from paperless_testing.factories import DocumentFactory
 from paperless_testing.factories import UserFactory
+from paperless_testing.permissions import grant_all_global
 
 if TYPE_CHECKING:
     from unittest.mock import Mock
@@ -96,10 +97,31 @@ def test_manual_workflow_batches(
     assert not task.workflowbatch_set.exists()
 
 
+def test_trashed_document_does_not_block_remaining_documents(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+) -> None:
+    user = UserFactory()
+    grant_all_global(user)
+    admin_client.force_authenticate(user)
+    trashed, live = DocumentFactory.create_batch(2, owner=user)
+    task = queue(admin_client, workflow, [trashed.pk, live.pk])
+    trashed.delete()
+    mocker.patch.object(batches, "send_websocket_document_updated")
+    batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
+    task.refresh_from_db()
+    assert task.status == "success"
+    assert task.result_data
+    assert task.result_data["progress"]["skipped"] == 1
+    assert WorkflowRun.objects.get(workflow=workflow).document_id == live.pk
+
+
 def test_failures_and_explicit_retry(
     admin_client: APIClient,
     workflow: Workflow,
     mocker: MockerFixture,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
     ids = [doc.pk for doc in DocumentFactory.create_batch(3)]
     task = queue(admin_client, workflow, ids)
@@ -119,7 +141,11 @@ def test_failures_and_explicit_retry(
         "results": [{"document_id": ids[1], "message": "ValueError: bad input"}],
     }
     assert admin_client.post(url, {"action": "retry"}, format="json").status_code == 200
-    batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
+    send = mocker.patch("documents.signals.handlers.async_to_sync")
+    mocker.patch.object(batches, "async_to_sync")
+    with django_capture_on_commit_callbacks(execute=True):
+        batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
+    assert send.return_value.call_args.args[1]["data"]["attempt"] == 2
     task.refresh_from_db()
     assert task.status == "success"
     assert task.result_data["progress"]["applied"] == 3
@@ -132,6 +158,7 @@ def test_pause_resume_and_cancel(
     admin_user: User,
     workflow: Workflow,
     mocker: MockerFixture,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
     task = queue(
         admin_client,
@@ -163,7 +190,13 @@ def test_pause_resume_and_cancel(
     assert (
         admin_client.post(url, {"action": "resume"}, format="json").status_code == 200
     )
-    batches.process_batch(task.pk, batch.pk)
+    completion = mocker.patch.object(batches, "_send_bulk_operation_status")
+    progress = mocker.patch.object(batches, "async_to_sync")
+    with django_capture_on_commit_callbacks(execute=True):
+        batches.process_batch(task.pk, batch.pk)
+    completion.assert_called_once()
+    event = progress.return_value.call_args.args[1]["data"]["progress"]
+    assert (event["state"], event["processed"]) == ("cancelled", 2)
     task.refresh_from_db()
     assert task.status == "revoked"
     assert task.result_data

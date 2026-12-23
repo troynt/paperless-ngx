@@ -626,13 +626,15 @@ only if the document matches its trigger filters.
 Manual runs happen in the background. As with scheduled workflows, the document list is not refreshed automatically when
 they finish, so you may need to reload the list to see the results.
 
-For multiple documents, **Tasks** shows one entry for the entire selection. Paperless saves the selected IDs in
-groups of up to 500 and records progress after each document. **Applied** means the workflow matched and ran;
+For multiple documents, **Tasks** shows one entry for the entire selection. Search by workflow name to find the run.
+Paperless saves the selected IDs in groups of up to 500 and records progress after each document.
+**Applied** means the workflow matched and ran;
 it does not confirm delivery of a separate background action such as a webhook. **Skipped** includes documents
 that did not match the filters or are no longer available.
 
-The person who started the run can pause, resume or cancel it from **Tasks**. The current document may finish;
-cancelling does not undo changes. Each batch checks permissions and uses the current workflow definition.
+The person who started the run can view failure details, pause, resume or cancel it from **Tasks**.
+The current document may finish; cancelling does not undo changes. Each batch checks permissions and uses
+the current workflow definition.
 If the workflow becomes unavailable or permissions change, correct the problem before resuming.
 
 Paperless uses the task scheduler (Celery beat) to recover unfinished work. After a worker disappears, recovery

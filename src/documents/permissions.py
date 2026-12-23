@@ -791,25 +791,16 @@ def has_document_operation_permissions(
     if method == bulk_edit.run_workflow:
         if not user.has_perm("documents.change_document"):
             return False
-        # Validate the snapshot without loading OCR text or constructing an
-        # unbounded IN clause. A version inherits ownership from its root.
-        permitted = permitted_document_ids(user, perm="change_document")
+        # Only owned or unowned roots qualify, even with an object grant.
+        # Both already satisfy permitted_document_ids. Ignore trashed rows
+        # just as the runner does, since they can disappear after queueing.
         for ids in batched(documents, 500):
+            documents_to_check = Document.objects.filter(pk__in=ids)
             if (
-                Document.global_objects.filter(pk__in=ids)
-                .exclude(pk__in=permitted)
-                .exists()
-            ):
-                return False
-            if (
-                Document.objects.filter(pk__in=ids)
-                .annotate(
-                    workflow_owner=Case(
-                        When(root_document_id__isnull=True, then=F("owner_id")),
-                        default=F("root_document__owner_id"),
-                    ),
+                annotate_authorizing_fields(documents_to_check, "root_document")
+                .exclude(
+                    Q(authorizing_owner=user.pk) | Q(authorizing_owner__isnull=True),
                 )
-                .exclude(Q(workflow_owner=user.pk) | Q(workflow_owner__isnull=True))
                 .exists()
             ):
                 return False

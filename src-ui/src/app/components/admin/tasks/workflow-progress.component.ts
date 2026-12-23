@@ -68,15 +68,14 @@ export class WorkflowProgressComponent extends ComponentWithPermissions {
     cancel: $localize`Cancel`,
     retry: $localize`Retry failed documents`,
   }
-  readonly actions = computed<WorkflowAction[]>(() => {
+  readonly isOwner = computed(() => {
     const { id, owner } = this.task()
-    if (
-      id == null ||
-      owner == null ||
-      owner !== this.settings.currentUser()?.id
-    ) {
-      return []
-    }
+    return (
+      id != null && owner != null && owner === this.settings.currentUser()?.id
+    )
+  })
+  readonly actions = computed<WorkflowAction[]>(() => {
+    if (!this.isOwner()) return []
     switch (this.progress().state) {
       case 'queued':
       case 'running':
@@ -116,7 +115,7 @@ export class WorkflowProgressComponent extends ComponentWithPermissions {
   readonly failures = rxResource({
     params: () => {
       const page = this.failurePage()
-      return page && this.failureCount()
+      return this.isOwner() && page && this.failureCount()
         ? { page, failed: this.failureCount() }
         : undefined
     },
