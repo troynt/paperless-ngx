@@ -43,6 +43,27 @@ def test_tag_list(user_client: APIClient, regular_user: User) -> None:
         ],
     )
 
+    for label, url, params in (
+        (
+            "listAll without counts",
+            "/api/tags/",
+            {"page_size": 100000, "include_document_count": "false"},
+        ),
+        ("first options", "/api/tags/options/", {"limit": 50}),
+        (
+            "page labels",
+            "/api/tags/options/",
+            {"option_ids": ",".join(str(t.pk) for t in children[:25])},
+        ),
+    ):
+        response = user_client.get(url, params)
+        assert response.status_code == 200
+        sys.stdout.write(f"{label}: {len(response.content)} bytes\n")
+        if "ETag" in response:
+            cached = user_client.get(url, params, HTTP_IF_NONE_MATCH=response["ETag"])
+            assert cached.status_code == 304
+            assert not cached.content
+
     for label, params in (
         ("default", {}),
         ("roots", {"is_root": "true"}),

@@ -217,25 +217,29 @@ describe('FilterEditorComponent', () => {
         {
           provide: TagService,
           useValue: {
-            listAll: jest.fn(() => of({ results: tags })),
+            options: jest.fn(() => of({ results: tags })),
+            resolveOptions: jest.fn(() => of(tags)),
           },
         },
         {
           provide: CorrespondentService,
           useValue: {
-            listAll: jest.fn(() => of({ results: correspondents })),
+            options: jest.fn(() => of({ results: correspondents })),
+            resolveOptions: () => of(correspondents),
           },
         },
         {
           provide: DocumentTypeService,
           useValue: {
-            listAll: () => of({ results: document_types }),
+            options: () => of({ results: document_types }),
+            resolveOptions: () => of(document_types),
           },
         },
         {
           provide: StoragePathService,
           useValue: {
-            listAll: () => of({ results: storage_paths }),
+            options: () => of({ results: storage_paths }),
+            resolveOptions: () => of(storage_paths),
           },
         },
         {
@@ -2195,9 +2199,9 @@ describe('FilterEditorComponent', () => {
   it('prefetches only the hovered filter and reuses its pending options on open', () => {
     const pending = new Subject<{ count: number; results: Tag[] }>()
     const load = jest
-      .mocked(TestBed.inject(TagService).listAll)
+      .mocked(TestBed.inject(TagService).options)
       .mockReturnValue(pending)
-    const other = TestBed.inject(CorrespondentService).listAll
+    const other = TestBed.inject(CorrespondentService).options
     const menus = fixture.debugElement.queryAll(
       By.directive(FilterableDropdownComponent)
     )
@@ -2210,7 +2214,7 @@ describe('FilterEditorComponent', () => {
       .dispatchEvent(new MouseEvent('mouseenter'))
     expect(menu.dropdown.isOpen()).toBe(false)
     expect(load).toHaveBeenCalledTimes(1)
-    expect(requested).toHaveBeenCalledWith({ field: 'tags', menu })
+    expect(requested).not.toHaveBeenCalled()
     menu.dropdown.open()
     fixture.detectChanges()
     const status = () => menus[0].nativeElement.querySelector('[role="status"]')
@@ -2222,6 +2226,7 @@ describe('FilterEditorComponent', () => {
     pending.next({ count: tags.length, results: tags })
     pending.complete()
     fixture.detectChanges()
+    expect(requested).toHaveBeenCalledWith({ field: 'tags', menu })
     expect(status()).toBeNull()
     expect(menu.filteredItems).toMatchObject([{ id: null }, ...tags])
     menu.dropdown.close()
@@ -2229,9 +2234,70 @@ describe('FilterEditorComponent', () => {
     expect(load).toHaveBeenCalledTimes(1)
   })
 
+  it('browses tag pages, cancels stale searches and retains off-page filters', () => {
+    const child = { id: 9, name: 'Electricity', parent: 2 }
+    const stale = new Subject<{ results: Tag[] }>()
+    const load = jest
+      .mocked(TestBed.inject(TagService).options)
+      .mockReturnValueOnce(of({ results: [tags[0]], next_cursor: 'next' }))
+      .mockReturnValueOnce(of({ results: [tags[1]] }))
+      .mockReturnValueOnce(of({ results: [child], ancestors: [tags[0]] }))
+      .mockReturnValueOnce(stale)
+      .mockReturnValueOnce(of({ results: [child], ancestors: [tags[0]] }))
+    const menu: FilterableDropdownComponent = fixture.debugElement.query(
+      By.directive(FilterableDropdownComponent)
+    ).componentInstance
+    menu.dropdown.open()
+    menu.selectionModel.paged.load(true)
+    expect(load).toHaveBeenLastCalledWith({ cursor: 'next' })
+    menu.selectionModel.toggle(3)
+    menu.browse(2)
+    expect(load).toHaveBeenLastCalledWith({ parent: 2 })
+    expect(menu.filteredItems).toEqual([child])
+    menu.browse(null)
+    expect(menu.filteredItems.map((item) => item.id)).toEqual([null, 3, 2])
+    menu.search('old')
+    tick(200)
+    menu.search('synonym')
+    expect(stale.observed).toBe(false)
+    tick(199)
+    expect(load).toHaveBeenCalledTimes(4)
+    tick(1)
+    expect(load).toHaveBeenLastCalledWith({ q: 'synonym' })
+    expect(menu.filteredItems).toEqual([child])
+    expect(menu.selectionModel.paged.path(child)).toBe('Tag2 › Electricity')
+    menu.selectionModel.toggle(9)
+    menu.search('')
+    expect(component.filterRules.map((rule) => rule.value)).toEqual(['3', '9'])
+    expect(load).toHaveBeenCalledTimes(5)
+  })
+
+  it('retries a failed cursor without losing the first page or counting a closed search', () => {
+    const load = jest
+      .mocked(TestBed.inject(TagService).options)
+      .mockReturnValueOnce(of({ results: [tags[0]], next_cursor: 'next' }))
+      .mockReturnValueOnce(throwError(() => new Error('offline')))
+      .mockReturnValueOnce(of({ results: [tags[1]] }))
+    const menu: FilterableDropdownComponent = fixture.debugElement.query(
+      By.directive(FilterableDropdownComponent)
+    ).componentInstance
+    menu.dropdown.open()
+    const options = menu.selectionModel.paged
+    options.load(true)
+    options.retry()
+    expect(load).toHaveBeenLastCalledWith({ cursor: 'next' })
+    expect(options.visible).toEqual(tags)
+    menu.search('pending')
+    const requested = jest.spyOn(component.countsRequested, 'emit')
+    menu.dropdown.close()
+    tick(250)
+    expect(requested).not.toHaveBeenCalled()
+    expect(load).toHaveBeenCalledTimes(3)
+  })
+
   it('fills the visible viewport when a long list arrives after opening', () => {
     const pending = new Subject<{ count: number; results: Tag[] }>()
-    jest.mocked(TestBed.inject(TagService).listAll).mockReturnValue(pending)
+    jest.mocked(TestBed.inject(TagService).options).mockReturnValue(pending)
     const menu: FilterableDropdownComponent = fixture.debugElement.query(
       By.directive(FilterableDropdownComponent)
     ).componentInstance
@@ -2260,8 +2326,11 @@ describe('FilterEditorComponent', () => {
   it('preserves saved IDs while loading labels and supports retrying a failed menu', () => {
     const pending = new Subject<{ count: number; results: Tag[] }>()
     const load = jest
-      .spyOn(TestBed.inject(TagService), 'listAll')
+      .spyOn(TestBed.inject(TagService), 'options')
       .mockReturnValueOnce(pending)
+    jest
+      .mocked(TestBed.inject(TagService).resolveOptions)
+      .mockReturnValue(of([]))
     const rule = { rule_type: FILTER_HAS_TAGS_ALL, value: '2' }
     component.filterRules = [rule]
     component.updateTextFilter('invoice')

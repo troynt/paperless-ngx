@@ -26,6 +26,7 @@ import {
   filter,
   finalize,
   first,
+  forkJoin,
   map,
   Subject,
   switchMap,
@@ -58,6 +59,7 @@ import { UsernamePipe } from 'src/app/pipes/username.pipe'
 import { DocumentListViewService } from 'src/app/services/document-list-view.service'
 import { HotKeyService } from 'src/app/services/hot-key.service'
 import { OpenDocumentsService } from 'src/app/services/open-documents.service'
+import { PageMetadataService } from 'src/app/services/page-metadata.service'
 import {
   PermissionAction,
   PermissionsService,
@@ -87,6 +89,7 @@ import { SaveViewConfigDialogComponent } from './save-view-config-dialog/save-vi
 
 @Component({
   selector: 'pngx-document-list',
+  providers: [PageMetadataService],
   templateUrl: './document-list.component.html',
   styleUrls: ['./document-list.component.scss'],
   imports: [
@@ -250,9 +253,20 @@ export class DocumentListComponent
   }
 
   loadFilterCounts({ field, menu }: FilterCountRequest) {
+    const ids = menu.selectionModel.paged.visible
+      .map((item) => item.id)
+      .filter(
+        (id) =>
+          menu.selectionModel.getDocumentCount(id) == null ||
+          !this.list.selectionData()[`selected_${field}`]
+      )
+    if (!ids.length) return
+    const requests = []
+    for (let i = 0; i < ids.length; i += 200) {
+      requests.push(this.list.getFilterCounts(field, ids.slice(i, i + 200)))
+    }
     menu.loadingCounts.set(true)
-    this.list
-      .getFilterCounts(field)
+    forkJoin(requests)
       .pipe(finalize(() => menu.loadingCounts.set(false)))
       .subscribe({
         error: (error) => {

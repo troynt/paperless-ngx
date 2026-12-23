@@ -23,6 +23,7 @@ import {
 import { saveAs } from 'file-saver'
 import {
   first,
+  forkJoin,
   map,
   Observable,
   Subject,
@@ -67,7 +68,6 @@ import {
   documentOperationHasFollowUpTasks,
   getDocumentOperationLabel,
 } from 'src/app/utils/document-operation'
-import { flattenTags } from 'src/app/utils/flatten-tags'
 import { queryParamsFromFilterRules } from 'src/app/utils/query-params'
 import { MergeAsVersionsConfirmDialogComponent } from '../../common/confirm-dialog/merge-as-versions-confirm-dialog/merge-as-versions-confirm-dialog.component'
 import { MergeConfirmDialogComponent } from '../../common/confirm-dialog/merge-confirm-dialog/merge-confirm-dialog.component'
@@ -129,19 +129,21 @@ export class BulkEditorComponent
 
   public manualWorkflows: Workflow[] = []
 
-  tagSelectionModel = new FilterableDropdownSelectionModel(true, () =>
-    this.tagService.listAll().pipe(map(({ results }) => flattenTags(results)))
+  tagSelectionModel = new FilterableDropdownSelectionModel(
+    true,
+    this.tagService
   )
   correspondentSelectionModel = new FilterableDropdownSelectionModel(
     false,
-    () =>
-      this.correspondentService.listAll().pipe(map(({ results }) => results))
+    this.correspondentService
   )
-  documentTypeSelectionModel = new FilterableDropdownSelectionModel(false, () =>
-    this.documentTypeService.listAll().pipe(map(({ results }) => results))
+  documentTypeSelectionModel = new FilterableDropdownSelectionModel(
+    false,
+    this.documentTypeService
   )
-  storagePathsSelectionModel = new FilterableDropdownSelectionModel(false, () =>
-    this.storagePathService.listAll().pipe(map(({ results }) => results))
+  storagePathsSelectionModel = new FilterableDropdownSelectionModel(
+    false,
+    this.storagePathService
   )
   customFieldsSelectionModel = new FilterableDropdownSelectionModel(true, () =>
     this.customFieldService.listAll().pipe(map(({ results }) => results))
@@ -153,6 +155,7 @@ export class BulkEditorComponent
   readonly customFieldDocumentCounts = signal<SelectionDataItem[]>(undefined)
   private readonly dropdowns = viewChildren(FilterableDropdownComponent)
   private countsRequest?: Subscription
+  private optionPages?: Subscription
   readonly awaitingDownload = signal(false)
 
   unsubscribeNotifier: Subject<any> = new Subject()
@@ -388,7 +391,7 @@ export class BulkEditorComponent
         selectionData.set(i.id, ToggleableItemState.PartiallySelected)
       }
     })
-    selectionModel.init(selectionData)
+    selectionModel.extendSelection(selectionData)
   }
 
   private getSelectionQuery(): DocumentSelectionQuery {
@@ -431,47 +434,89 @@ export class BulkEditorComponent
     model: FilterableDropdownSelectionModel
   ) {
     this.countsRequest?.unsubscribe()
+    this.optionPages?.unsubscribe()
     counts.set(undefined)
     model.reset(true)
-    model.options.load()
-    const closePendingMenu = () => {
-      if (counts() === undefined) {
-        this.dropdowns()
-          .find((menu) => menu.selectionModel === model)
-          ?.dropdown.close()
-      }
-    }
     const selection = this.getSelectionQuery()
     const selectedCount = this.list.selectedCount
-    const request =
-      selection.all && selection.excluded_documents.length === 0
-        ? this.list.getFilterCounts(field)
-        : this.documentService
-            .getSelectionData(selection)
-            .pipe(map((data) => data[`selected_${field}`]))
-    this.countsRequest = request
-      .pipe(takeUntil(this.unsubscribeNotifier))
-      .subscribe({
-        next: (items) => {
+    const loaded = new Map<number, SelectionDataItem>()
+    const loadPage = (ids?: number[]) => {
+      this.countsRequest?.unsubscribe()
+      model.paged?.countError.set(false)
+      const missing = ids?.filter((id) => !loaded.has(id))
+      if (missing?.length === 0) {
+        counts.set([...loaded.values()])
+        return
+      }
+      counts.set(undefined)
+      const query = (batch?: number[]) =>
+        selection.all && selection.excluded_documents.length === 0
+          ? this.list.getFilterCounts(field, batch)
+          : (batch
+              ? this.documentService.getSelectionData(selection, field, batch)
+              : this.documentService.getSelectionData(selection)
+            ).pipe(map((data) => data[`selected_${field}`]))
+      const requests: Observable<SelectionDataItem[]>[] = []
+      if (missing) {
+        for (let i = 0; i < missing.length; i += 200)
+          requests.push(query(missing.slice(i, i + 200)))
+      } else {
+        requests.push(query())
+      }
+      const closePendingMenu = () => {
+        if (counts() === undefined) {
+          // An interrupted page is not a request to apply earlier edits.
           if (
-            selectedCount !== this.list.selectedCount ||
-            !this.matchesSelection(selection)
+            model.paged &&
+            model.isDirty() &&
+            this.matchesSelection(selection) &&
+            selectedCount === this.list.selectedCount
           ) {
+            model.paged.countError.set(true)
             return
           }
-          counts.set(items)
-          this.applySelectionData(items, model, selectedCount)
-        },
-        // Close on cancellation or when the response no longer matches.
-        complete: closePendingMenu,
-        error: (error) => {
-          closePendingMenu()
-          this.toastService.showError(
-            $localize`Error loading document counts`,
-            error
-          )
-        },
-      })
+          model.reset(true)
+          this.dropdowns()
+            .find((menu) => menu.selectionModel === model)
+            ?.dropdown.close()
+        }
+      }
+      this.countsRequest = forkJoin(requests)
+        .pipe(takeUntil(this.unsubscribeNotifier))
+        .subscribe({
+          next: (pages) => {
+            if (
+              selectedCount !== this.list.selectedCount ||
+              !this.matchesSelection(selection)
+            ) {
+              return
+            }
+            const items = pages.flat()
+            items.forEach((item) => loaded.set(item.id, item))
+            counts.set([...loaded.values()])
+            this.applySelectionData(items, model, selectedCount)
+          },
+          // Close on cancellation or when the response no longer matches.
+          complete: closePendingMenu,
+          error: (error) => {
+            closePendingMenu()
+            this.toastService.showError(
+              $localize`Error loading document counts`,
+              error
+            )
+          },
+        })
+    }
+    if (model.paged) {
+      this.optionPages = model.paged.changed
+        .pipe(takeUntil(this.unsubscribeNotifier))
+        .subscribe(loadPage)
+      if (model.paged.state() === 'ready') loadPage(model.paged.visibleIds)
+      else model.paged.load()
+    } else {
+      model.options.load()
+      loadPage()
+    }
   }
 
   openTagsDropdown() {
@@ -783,16 +828,9 @@ export class BulkEditorComponent
     modal.componentInstance.dialogMode.set(EditDialogMode.CREATE)
     modal.componentInstance.object = { name }
     modal.componentInstance.succeeded
-      .pipe(
-        switchMap((newTag) => {
-          return this.tagService
-            .listAll()
-            .pipe(map((tags) => ({ newTag, tags })))
-        })
-      )
       .pipe(takeUntil(this.unsubscribeNotifier))
-      .subscribe(({ newTag, tags }) => {
-        this.tagSelectionModel.items = flattenTags(tags.results)
+      .subscribe((newTag) => {
+        this.tagSelectionModel.paged.created(newTag)
         this.tagSelectionModel.toggle(newTag.id)
       })
     return modal
@@ -805,18 +843,9 @@ export class BulkEditorComponent
     modal.componentInstance.dialogMode.set(EditDialogMode.CREATE)
     modal.componentInstance.object = { name }
     modal.componentInstance.succeeded
-      .pipe(
-        switchMap((newCorrespondent) => {
-          return this.correspondentService
-            .listAll()
-            .pipe(
-              map((correspondents) => ({ newCorrespondent, correspondents }))
-            )
-        })
-      )
       .pipe(takeUntil(this.unsubscribeNotifier))
-      .subscribe(({ newCorrespondent, correspondents }) => {
-        this.correspondentSelectionModel.items = correspondents.results
+      .subscribe((newCorrespondent) => {
+        this.correspondentSelectionModel.paged.created(newCorrespondent)
         this.correspondentSelectionModel.toggle(newCorrespondent.id)
       })
     return modal
@@ -829,16 +858,9 @@ export class BulkEditorComponent
     modal.componentInstance.dialogMode.set(EditDialogMode.CREATE)
     modal.componentInstance.object = { name }
     modal.componentInstance.succeeded
-      .pipe(
-        switchMap((newDocumentType) => {
-          return this.documentTypeService
-            .listAll()
-            .pipe(map((documentTypes) => ({ newDocumentType, documentTypes })))
-        })
-      )
       .pipe(takeUntil(this.unsubscribeNotifier))
-      .subscribe(({ newDocumentType, documentTypes }) => {
-        this.documentTypeSelectionModel.items = documentTypes.results
+      .subscribe((newDocumentType) => {
+        this.documentTypeSelectionModel.paged.created(newDocumentType)
         this.documentTypeSelectionModel.toggle(newDocumentType.id)
       })
     return modal
@@ -851,16 +873,9 @@ export class BulkEditorComponent
     modal.componentInstance.dialogMode.set(EditDialogMode.CREATE)
     modal.componentInstance.object = { name }
     modal.componentInstance.succeeded
-      .pipe(
-        switchMap((newStoragePath) => {
-          return this.storagePathService
-            .listAll()
-            .pipe(map((storagePaths) => ({ newStoragePath, storagePaths })))
-        })
-      )
       .pipe(takeUntil(this.unsubscribeNotifier))
-      .subscribe(({ newStoragePath, storagePaths }) => {
-        this.storagePathsSelectionModel.items = storagePaths.results
+      .subscribe((newStoragePath) => {
+        this.storagePathsSelectionModel.paged.created(newStoragePath)
         this.storagePathsSelectionModel.toggle(newStoragePath.id)
       })
     return modal

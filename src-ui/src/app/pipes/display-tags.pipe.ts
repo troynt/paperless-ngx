@@ -2,6 +2,7 @@ import { inject, Pipe, PipeTransform } from '@angular/core'
 import { catchError, map, Observable, of } from 'rxjs'
 import { Tag } from '../data/tag'
 import { SETTINGS_KEYS } from '../data/ui-settings'
+import { PageMetadataService } from '../services/page-metadata.service'
 import {
   PermissionAction,
   PermissionsService,
@@ -19,6 +20,7 @@ import { partitionTags, TagPartition } from '../utils/tag-display'
   name: 'displayTags',
 })
 export class DisplayTagsPipe implements PipeTransform {
+  private readonly page = inject(PageMetadataService, { optional: true })
   private readonly permissionsService = inject(PermissionsService)
   private readonly tagService = inject(TagService)
   private readonly settingsService = inject(SettingsService)
@@ -33,11 +35,20 @@ export class DisplayTagsPipe implements PipeTransform {
     ) {
       return of({ visible: [], hidden: ids })
     }
-    return this.tagService.listAll().pipe(
-      map((tags) =>
+    const tags =
+      this.page?.tags ??
+      this.tagService
+        .listAll()
+        .pipe(
+          map(
+            ({ results }) => new Map<number, Tag>(results.map((t) => [t.id, t]))
+          )
+        )
+    return tags.pipe(
+      map((byId) =>
         partitionTags(
           ids,
-          new Map<number, Tag>(tags.results.map((t) => [t.id, t])),
+          byId,
           !!this.settingsService.get(SETTINGS_KEYS.TAGS_SHOW_HIERARCHY)
         )
       ),

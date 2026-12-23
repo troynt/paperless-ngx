@@ -28,12 +28,15 @@ import { NEGATIVE_NULL_FILTER_VALUE } from 'src/app/data/filter-rule-type'
 import { MatchingModel } from 'src/app/data/matching-model'
 import { ObjectWithPermissions } from 'src/app/data/object-with-permissions'
 import { SelectionDataItem } from 'src/app/data/results'
+import { Tag } from 'src/app/data/tag'
 import { FilterPipe } from 'src/app/pipes/filter.pipe'
 import { HotKeyService } from 'src/app/services/hot-key.service'
+import { AbstractNameFilterService } from 'src/app/services/rest/abstract-name-filter-service'
 import { pngxPopperOptions } from 'src/app/utils/popper-options'
 import { LoadingComponentWithPermissions } from '../../loading-component/loading.component'
 import { ClearableBadgeComponent } from '../clearable-badge/clearable-badge.component'
 import { DropdownOptions } from '../dropdown-options'
+import { MetadataOptions } from './metadata-options'
 import {
   ToggleableDropdownButtonComponent,
   ToggleableItemState,
@@ -98,7 +101,7 @@ export class FilterableDropdownSelectionModel {
     this._documentCounts.set(
       new Map(counts.map((c) => [c.id, c.document_count]))
     )
-    this._items.set(this.sortItems(this.items))
+    if (!this.paged) this._items.set(this.sortItems(this.items))
   }
 
   get items(): MatchingModel[] {
@@ -107,7 +110,11 @@ export class FilterableDropdownSelectionModel {
 
   set items(items: MatchingModel[]) {
     if (items) {
-      this._items.set(this.withNullItem(this.sortItems(Array.from(items))))
+      this._items.set(
+        this.withNullItem(
+          this.paged ? items : this.sortItems(Array.from(items))
+        )
+      )
     }
   }
 
@@ -129,17 +136,28 @@ export class FilterableDropdownSelectionModel {
       : [nullItem, ...items]
   }
 
-  readonly options?: DropdownOptions<MatchingModel>
+  readonly options?: DropdownOptions<MatchingModel> | MetadataOptions
+  readonly paged?: MetadataOptions
 
   constructor(
     manyToOne: boolean = false,
-    loadItems?: () => Observable<MatchingModel[]>
+    loadItems?:
+      (() => Observable<MatchingModel[]>) | AbstractNameFilterService<Tag>
   ) {
     this.manyToOne = manyToOne
-    if (loadItems) {
+    if (typeof loadItems === 'function') {
       this.options = new DropdownOptions(
         loadItems,
         (items) => (this.items = items)
+      )
+    } else if (loadItems) {
+      this.options = this.paged = new MetadataOptions(
+        loadItems,
+        (items) => (this.items = items),
+        () => [
+          ...this.filterIds(ToggleableItemState.Selected),
+          ...this.filterIds(ToggleableItemState.Excluded),
+        ]
       )
     }
   }
@@ -236,6 +254,7 @@ export class FilterableDropdownSelectionModel {
   }
 
   toggle(id: number, fireEvent = true) {
+    this.paged?.remember(id)
     const states = new Map(this.temporarySelectionStates)
     let state = states.get(id)
     if (
@@ -295,6 +314,7 @@ export class FilterableDropdownSelectionModel {
   }
 
   exclude(id: number, fireEvent: boolean = true) {
+    this.paged?.remember(id)
     const states = new Map(this.temporarySelectionStates)
     let state = states.get(id)
     if (id && (state == null || state != ToggleableItemState.Excluded)) {
@@ -695,11 +715,24 @@ export class FilterableDropdownSelectionModel {
     this.apply()
   }
 
+  // Later pages must not commit or overwrite edits made on earlier pages.
+  extendSelection(map: Map<number, ToggleableItemState>) {
+    const original = new Map(this.selectionStates)
+    const draft = new Map(this.temporarySelectionStates)
+    for (const [id, state] of map) {
+      original.set(id, state)
+      if (!draft.has(id) && !(this.singleSelect && this.isDirty()))
+        draft.set(id, state)
+    }
+    this._selectionStates.set(original)
+    this._temporarySelectionStates.set(draft)
+  }
+
   apply() {
     this._selectionStates.set(new Map(this.temporarySelectionStates))
     this._logicalOperator.set(this.temporaryLogicalOperator())
     this._intersection.set(this.temporaryIntersection())
-    this._items.set(this.sortItems(this.items))
+    if (!this.paged) this._items.set(this.sortItems(this.items))
   }
 
   reset(complete: boolean = false) {
@@ -846,7 +879,11 @@ export class FilterableDropdownComponent
 
   get waitingForOptions() {
     const options = this.selectionModel.options
-    return options && options.state() !== 'ready'
+    return (
+      options &&
+      options.state() !== 'ready' &&
+      !this.selectionModel.paged?.page()
+    )
   }
 
   @Input()
@@ -890,6 +927,17 @@ export class FilterableDropdownComponent
 
   public get filteredItems(): MatchingModel[] {
     if (this.waitingForOptions) return []
+    const remote = this.selectionModel.paged
+    if (remote) {
+      const none = this.items[0]
+      return this.allowSelectNone &&
+        !remote.searching &&
+        !remote.currentParent &&
+        none &&
+        (none.id === null || none.id === NEGATIVE_NULL_FILTER_VALUE)
+        ? [none, ...remote.visible]
+        : remote.visible
+    }
     return this.filterPipe
       .transform(this.items, this.filterText, 'name')
       .filter((item) => this.allowSelectNone || Boolean(item.id))
@@ -916,6 +964,11 @@ export class FilterableDropdownComponent
   }
 
   ngOnInit(): void {
+    this.selectionModel.paged?.restore
+      .pipe(takeUntil(this.unsubscribeNotifier))
+      .subscribe((offset) => {
+        setTimeout(() => this.buttonsViewport?.scrollToOffset(offset), 0)
+      })
     if (this.shortcutKey) {
       this.hotkeyService
         .addShortcut({
@@ -933,7 +986,37 @@ export class FilterableDropdownComponent
   }
 
   public trackByItem(index: number, item: MatchingModel) {
-    return item?.id ?? index
+    return item.id
+  }
+
+  search(text: string) {
+    this.filterText = text
+    const remote = this.selectionModel.paged
+    remote?.navigate(
+      text,
+      remote.currentParent?.id ?? null,
+      this.buttonsViewport.measureScrollOffset()
+    )
+  }
+
+  browse(parent: number) {
+    this.filterText = ''
+    this.selectionModel.paged.navigate(
+      '',
+      parent,
+      this.buttonsViewport.measureScrollOffset()
+    )
+  }
+
+  loadMore() {
+    const remote = this.selectionModel.paged
+    if (
+      remote?.page()?.next &&
+      remote.state() === 'ready' &&
+      this.buttonsViewport.measureScrollOffset('bottom') < 300
+    ) {
+      remote.load(true)
+    }
   }
 
   applyClicked() {
@@ -974,7 +1057,12 @@ export class FilterableDropdownComponent
         this.dropdown?.open()
       } else {
         this.filterText = ''
-        if (this.applyOnClose && this.selectionModel.isDirty()) {
+        this.selectionModel.paged?.closeSearch()
+        if (
+          this.applyOnClose &&
+          !this.countsPending &&
+          this.selectionModel.isDirty()
+        ) {
           this.apply.emit(this.selectionModel.diff())
         }
       }

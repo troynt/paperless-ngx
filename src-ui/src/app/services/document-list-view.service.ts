@@ -134,27 +134,35 @@ export class DocumentListViewService {
 
   readonly selectionData = signal<Partial<SelectionData>>({})
   private readonly countRequests = new Map<
-    FilterCountField,
+    string,
     Observable<SelectionDataItem[]>
   >()
   private readonly countsInvalidated = new Subject<void>()
 
-  getFilterCounts(field: FilterCountField): Observable<SelectionDataItem[]> {
-    let request = this.countRequests.get(field)
+  getFilterCounts(
+    field: FilterCountField,
+    ids?: number[]
+  ): Observable<SelectionDataItem[]> {
+    const key = `${field}:${ids?.join(',') ?? 'all'}`
+    let request = this.countRequests.get(key)
     if (!request) {
       request = this.documentService
-        .getFilterCounts(field, this.filterRules)
+        .getFilterCounts(field, this.filterRules, ids)
         .pipe(
           takeUntil(this.countsInvalidated),
           tap((counts) =>
-            this.selectionData.update((data) => ({
-              ...data,
-              [`selected_${field}`]: counts,
-            }))
+            this.selectionData.update((data) => {
+              const name = `selected_${field}` as const
+              const merged = new Map(
+                (data[name] ?? []).map((item) => [item.id, item])
+              )
+              counts.forEach((item) => merged.set(item.id, item))
+              return { ...data, [name]: [...merged.values()] }
+            })
           ),
           shareReplay({ bufferSize: 1, refCount: true })
         )
-      this.countRequests.set(field, request)
+      this.countRequests.set(key, request)
     }
     return request
   }

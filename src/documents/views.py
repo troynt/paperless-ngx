@@ -161,6 +161,8 @@ from documents.matching import match_document_types
 from documents.matching import match_storage_paths
 from documents.matching import match_tags
 from documents.metadata_merge import merge_metadata
+from documents.metadata_options import MetadataOptionsMixin
+from documents.metadata_options import option_ids
 from documents.models import Correspondent
 from documents.models import CustomField
 from documents.models import CustomFieldInstance
@@ -581,6 +583,7 @@ class MetadataMergeMixin:
 
 @extend_schema_view(**generate_object_with_permissions_schema(CorrespondentSerializer))
 class CorrespondentViewSet(
+    MetadataOptionsMixin,
     MetadataMergeMixin,
     PermissionsAwareDocumentCountMixin,
     ModelViewSet[Correspondent],
@@ -643,6 +646,7 @@ def _with_tag_descendants(tags: QuerySet[Tag]) -> QuerySet[Tag]:
 
 @extend_schema_view(**generate_object_with_permissions_schema(TagSerializer))
 class TagViewSet(
+    MetadataOptionsMixin,
     MetadataMergeMixin,
     PermissionsAwareDocumentCountMixin,
     ModelViewSet[Tag],
@@ -799,6 +803,7 @@ class TagViewSet(
 
 @extend_schema_view(**generate_object_with_permissions_schema(DocumentTypeSerializer))
 class DocumentTypeViewSet(
+    MetadataOptionsMixin,
     MetadataMergeMixin,
     PermissionsAwareDocumentCountMixin,
     ModelViewSet[DocumentType],
@@ -2648,6 +2653,7 @@ class UnifiedSearchViewSet(DocumentViewSet):
     @extend_schema(
         parameters=[
             OpenApiParameter("field", str, required=True, enum=list(count_fields)),
+            OpenApiParameter("option_ids", str),
         ],
         responses={
             200: inline_serializer(
@@ -2666,18 +2672,28 @@ class UnifiedSearchViewSet(DocumentViewSet):
         field = serializers.ChoiceField(choices=list(self.count_fields)).run_validation(
             request.query_params.get("field"),
         )
-        model, column = self.count_fields[field]
-        if not request.user.has_perm(f"documents.view_{model._meta.model_name}"):
-            raise PermissionDenied
-        items = model._default_manager.all()
-        if model is not CustomField:
-            items = PermittedObjectsFilter().filter_queryset(request, items, self)
-
         documents = self.filter_queryset(self.get_queryset()).order_by()
         search_ids = DocumentSelectionMixin.search_document_ids(
             user=request.user,
             filters=request.query_params,
         )
+        return Response(self.option_counts(request, field, documents, search_ids))
+
+    @classmethod
+    def option_counts(cls, request, field, documents, search_ids=None):
+        model, column = cls.count_fields[field]
+        if not request.user.has_perm(f"documents.view_{model._meta.model_name}"):
+            raise PermissionDenied
+        items = model._default_manager.all()
+        if model is not CustomField:
+            items = restrict_queryset_to_visible(
+                items,
+                request.user,
+                f"view_{model._meta.model_name}",
+            )
+        requested = option_ids(request.query_params)
+        if requested is not None:
+            items = items.filter(pk__in=requested)
 
         def counts_for(matches):
             # Resolve matches per document before grouping by metadata.
@@ -2689,6 +2705,8 @@ class UnifiedSearchViewSet(DocumentViewSet):
                 rows = CustomFieldInstance.objects.filter(document_id__in=ids)
             else:
                 rows = Document.objects.filter(pk__in=ids)
+            if requested is not None:
+                rows = rows.filter(**{f"{column}__in": requested})
             return dict(
                 rows.order_by().values_list(column).annotate(count=Count("pk")),
             )
@@ -2697,14 +2715,12 @@ class UnifiedSearchViewSet(DocumentViewSet):
             counts = counts_for(documents)
         else:
             counts = Counter()
-            for batch in batched(search_ids, self.filter_count_batch_size):
+            for batch in batched(search_ids, cls.filter_count_batch_size):
                 counts.update(counts_for(documents.filter(pk__in=batch)))
-        return Response(
-            [
-                {"id": pk, "document_count": counts.get(pk, 0)}
-                for pk in items.order_by().values_list("pk", flat=True)
-            ],
-        )
+        return [
+            {"id": pk, "document_count": counts.get(pk, 0)}
+            for pk in items.order_by().values_list("pk", flat=True)
+        ]
 
     def get_serializer_class(self):
         if self._is_search_request():
@@ -3092,7 +3108,26 @@ class DocumentSelectionMixin:
             # if all is not true, just pass through the provided document ids
             return validated_data["documents"]
 
-        # otherwise, reconstruct the document list based on the provided filters
+        filtered_documents, search_filtered_ids = self._selection_matches(
+            user,
+            validated_data,
+        )
+        # For large searches stream the permitted IDs in queryset order, rather
+        # than putting every search hit or exclusion into a single SQL IN list.
+        excluded = set(validated_data.get("excluded_documents", ()))
+        if search_filtered_ids is not None and len(search_filtered_ids) <= 500:
+            filtered_documents = filtered_documents.filter(pk__in=search_filtered_ids)
+            search_filtered_ids = None
+        hits = set(search_filtered_ids) if search_filtered_ids is not None else None
+        return [
+            pk
+            for pk in filtered_documents.values_list("pk", flat=True).iterator(
+                chunk_size=500,
+            )
+            if pk not in excluded and (hits is None or pk in hits)
+        ]
+
+    def _selection_matches(self, user, validated_data):
         filters = validated_data.get("filters") or {}
         orm_filters = {
             key: value
@@ -3120,20 +3155,7 @@ class DocumentSelectionMixin:
             user=user,
             filters=filters,
         )
-        # For large searches stream the permitted IDs in queryset order, rather
-        # than putting every search hit or exclusion into a single SQL IN list.
-        excluded = set(validated_data.get("excluded_documents", ()))
-        if search_filtered_ids is not None and len(search_filtered_ids) <= 500:
-            filtered_documents = filtered_documents.filter(pk__in=search_filtered_ids)
-            search_filtered_ids = None
-        hits = set(search_filtered_ids) if search_filtered_ids is not None else None
-        return [
-            pk
-            for pk in filtered_documents.values_list("pk", flat=True).iterator(
-                chunk_size=500,
-            )
-            if pk not in excluded and (hits is None or pk in hits)
-        ]
+        return filtered_documents, search_filtered_ids
 
 
 def queue_bulk_operation(
@@ -3688,6 +3710,24 @@ class SelectionDataView(DocumentSelectionMixin, GenericAPIView[Any]):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        if "option_ids" in request.query_params:
+            field = serializers.ChoiceField(
+                choices=list(UnifiedSearchViewSet.count_fields),
+            ).run_validation(request.query_params.get("field"))
+            data = serializer.validated_data
+            if data.get("all"):
+                # Keep the selection in SQL rather than round-tripping every
+                # matching document ID to count a single page of options.
+                matches, search_ids = self._selection_matches(request.user, data)
+                matches = matches.exclude(pk__in=data.get("excluded_documents", ()))
+                counts = UnifiedSearchViewSet.option_counts(
+                    request,
+                    field,
+                    matches.order_by(),
+                    search_ids,
+                )
+                return Response({f"selected_{field}": counts})
+
         ids = self._resolve_document_ids(
             user=request.user,
             validated_data=serializer.validated_data,
@@ -3698,6 +3738,10 @@ class SelectionDataView(DocumentSelectionMixin, GenericAPIView[Any]):
             or documents.exclude(id__in=permitted_document_ids(request.user)).exists()
         ):
             return HttpResponseForbidden("Insufficient permissions")
+
+        if "option_ids" in request.query_params:
+            counts = UnifiedSearchViewSet.option_counts(request, field, documents)
+            return Response({f"selected_{field}": counts})
 
         correspondents = Correspondent.objects.annotate(
             document_count=Count(
@@ -4291,7 +4335,11 @@ class BulkDownloadView(DocumentSelectionMixin, GenericAPIView[Any]):
         },
     ),
 )
-class StoragePathViewSet(PermissionsAwareDocumentCountMixin, ModelViewSet[StoragePath]):
+class StoragePathViewSet(
+    MetadataOptionsMixin,
+    PermissionsAwareDocumentCountMixin,
+    ModelViewSet[StoragePath],
+):
     model = StoragePath
 
     queryset = StoragePath.objects.select_related("owner").order_by(

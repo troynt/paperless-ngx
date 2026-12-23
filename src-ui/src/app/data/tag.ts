@@ -8,6 +8,7 @@ export interface Tag extends MatchingModel {
   is_inbox_tag?: boolean
 
   parent?: number // Tag ID
+  has_children?: boolean
 
   children?: Tag[] // read-only
 

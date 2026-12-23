@@ -297,6 +297,29 @@ tags are included, and only documents visible to the requester are counted.
 Include child IDs explicitly if you need their counts. Without filters the
 endpoint returns counts for all visible tags.
 
+## Metadata options
+
+`GET /api/tags/options/`, `/api/correspondents/options/`,
+`/api/document_types/options/` and `/api/storage_paths/options/` return
+lightweight, permission-filtered choices instead of management records.
+The response contains `results` and `next_cursor`. Each result has `id` and
+`name`. Pass `limit` (default 50, maximum 100) and the previous `next_cursor`
+as `cursor` until it is null. Keep the same search and parent across pages.
+There is no total count.
+
+- Use `q` to search by name, including synonyms for tags, correspondents and
+  document types. Search covers all levels of the tag tree.
+- Tags include colors, `is_inbox_tag`, `parent` and `has_children`. Browse
+  roots by default or direct children with `parent=42`. Visible ancestors are
+  returned separately in `ancestors`, once each, not as nested subtrees.
+- Use `option_ids=12,34` to resolve up to 200 IDs instead of browsing or
+  searching. Inaccessible items are omitted.
+
+Options use `Cache-Control: private, no-cache`. Send the response `ETag`
+in `If-None-Match` on a repeat request. The server checks visibility and
+rebuilds the bounded representation before returning `304 Not Modified`.
+This saves transfer bytes, not the database work of checking for changes.
+
 ## Document filter counts
 
 `GET /api/documents/filter_counts/?field=tags&query=invoice` returns counts
@@ -309,6 +332,10 @@ and the requested metadata type.
 The response is an unpaginated array such as
 `[{"id": 12, "document_count": 5}, {"id": 34, "document_count": 0}]`.
 Only visible items are included. Each matching document counts once per item.
+Pass `option_ids=12,34` to count only those metadata items (maximum 200).
+The same `field` and `option_ids` query parameters on
+`POST /api/documents/selection_data/` restrict the response to that selection
+and category, for example `{"selected_tags": [{"id": 12, "document_count": 5}]}`.
 
 **Breaking change:** Document lists and searches now ignore
 `include_selection_data` and no longer return `selection_data`. Request each

@@ -1,8 +1,21 @@
 import { Injectable } from '@angular/core'
-import { Observable, tap } from 'rxjs'
+import { forkJoin, map, Observable, of, tap } from 'rxjs'
 import { ObjectWithId } from 'src/app/data/object-with-id'
 import { PermissionsObject } from 'src/app/data/object-with-permissions'
 import { AbstractPaperlessService } from './abstract-paperless-service'
+
+export interface OptionPage<T> {
+  results: T[]
+  ancestors?: T[]
+  next_cursor?: string
+}
+
+export interface OptionQuery {
+  q?: string
+  parent?: number
+  cursor?: string
+  option_ids?: string
+}
 
 export enum BulkEditObjectOperation {
   SetPermissions = 'set_permissions',
@@ -14,6 +27,31 @@ export enum BulkEditObjectOperation {
 export abstract class AbstractNameFilterService<
   T extends ObjectWithId,
 > extends AbstractPaperlessService<T> {
+  options(query: OptionQuery = {}): Observable<OptionPage<T>> {
+    return this.http.get<OptionPage<T>>(this.getResourceUrl(null, 'options'), {
+      params: { ...query },
+    })
+  }
+
+  resolveOptions(ids: number[]): Observable<T[]> {
+    const unique = [...new Set(ids)].sort((a, b) => a - b)
+    if (!unique.length) return of([])
+    const pages: Observable<OptionPage<T>>[] = []
+    for (let i = 0; i < unique.length; i += 200) {
+      pages.push(
+        this.options({ option_ids: unique.slice(i, i + 200).join(',') })
+      )
+    }
+    return forkJoin(pages).pipe(
+      map((responses) =>
+        responses.flatMap((page) => [
+          ...(page.ancestors ?? []),
+          ...page.results,
+        ])
+      )
+    )
+  }
+
   listFiltered(
     page?: number,
     pageSize?: number,

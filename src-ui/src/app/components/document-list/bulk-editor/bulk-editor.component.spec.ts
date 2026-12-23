@@ -95,6 +95,13 @@ describe('BulkEditorComponent', () => {
         {
           provide: TagService,
           useValue: {
+            options: () =>
+              of({
+                results: [
+                  { id: 12, name: 'tag12' },
+                  { id: 22, name: 'tag22' },
+                ],
+              }),
             listAll: () =>
               of({
                 results: [
@@ -107,6 +114,8 @@ describe('BulkEditorComponent', () => {
         {
           provide: CorrespondentService,
           useValue: {
+            options: () =>
+              of({ results: [{ id: 33, name: 'correspondent33' }] }),
             listAll: () =>
               of({
                 results: [{ id: 33, name: 'correspondent33' }],
@@ -116,6 +125,7 @@ describe('BulkEditorComponent', () => {
         {
           provide: DocumentTypeService,
           useValue: {
+            options: () => of({ results: [{ id: 44, name: 'doctype44' }] }),
             listAll: () =>
               of({
                 results: [{ id: 44, name: 'doctype44' }],
@@ -125,6 +135,13 @@ describe('BulkEditorComponent', () => {
         {
           provide: StoragePathService,
           useValue: {
+            options: () =>
+              of({
+                results: [
+                  { id: 66, name: 'storagepath66' },
+                  { id: 55, name: 'storagepath55' },
+                ],
+              }),
             listAll: () =>
               of({
                 results: [
@@ -226,8 +243,8 @@ describe('BulkEditorComponent', () => {
 
   it('should apply selection data to tags menu', () => {
     jest.spyOn(permissionsService, 'currentUserCan').mockReturnValue(true)
-    const loadTags = jest.spyOn(tagService, 'listAll')
-    const loadCorrespondents = jest.spyOn(correspondentsService, 'listAll')
+    const loadTags = jest.spyOn(tagService, 'options')
+    const loadCorrespondents = jest.spyOn(correspondentsService, 'options')
     fixture.detectChanges()
     expect(loadTags).not.toHaveBeenCalled()
     expect(component.tagSelectionModel.getSelectedItems()).toHaveLength(0)
@@ -241,6 +258,70 @@ describe('BulkEditorComponent', () => {
     expect(loadTags).toHaveBeenCalledTimes(1)
     expect(loadCorrespondents).not.toHaveBeenCalled()
     expect(component.tagSelectionModel.selectionSize()).toEqual(1)
+  })
+
+  it('keeps pending tag edits across option pages and counts only new choices', () => {
+    jest
+      .spyOn(tagService, 'options')
+      .mockReturnValueOnce(
+        of({ results: [{ id: 1, name: 'one' }], next_cursor: 'more' })
+      )
+      .mockReturnValueOnce(of({ results: [{ id: 2, name: 'two' }] }))
+    documentListViewService.selected.add(15)
+    const request = jest
+      .spyOn(documentService, 'getSelectionData')
+      .mockReturnValueOnce(
+        of({ ...selectionData, selected_tags: [{ id: 1, document_count: 0 }] })
+      )
+      .mockReturnValueOnce(
+        of({ ...selectionData, selected_tags: [{ id: 2, document_count: 1 }] })
+      )
+    component.openTagsDropdown()
+    const model = component.tagSelectionModel
+    model.toggle(1)
+    model.paged.load(true)
+    expect(request).toHaveBeenLastCalledWith({ documents: [15] }, 'tags', [2])
+    model.toggle(2)
+    expect(model.diff()).toEqual({
+      itemsToAdd: [{ id: 1, name: 'one' }],
+      itemsToRemove: [{ id: 2, name: 'two' }],
+    })
+  })
+
+  it('never applies earlier edits if a later count request fails', () => {
+    jest.spyOn(permissionsService, 'currentUserCan').mockReturnValue(true)
+    jest
+      .spyOn(tagService, 'options')
+      .mockReturnValueOnce(
+        of({ results: [{ id: 1, name: 'one' }], next_cursor: 'more' })
+      )
+      .mockReturnValueOnce(of({ results: [{ id: 2, name: 'two' }] }))
+    jest
+      .spyOn(documentService, 'getSelectionData')
+      .mockReturnValueOnce(
+        of({ ...selectionData, selected_tags: [{ id: 1, document_count: 0 }] })
+      )
+      .mockReturnValueOnce(throwError(() => new Error('offline')))
+      .mockReturnValueOnce(
+        of({ ...selectionData, selected_tags: [{ id: 2, document_count: 1 }] })
+      )
+    documentListViewService.selected.add(15)
+    component.applyOnClose = true
+    fixture.detectChanges()
+    const menu: FilterableDropdownComponent = fixture.debugElement.query(
+      By.directive(FilterableDropdownComponent)
+    ).componentInstance
+    const apply = jest.spyOn(menu.apply, 'emit')
+    menu.dropdown.open()
+    const model = component.tagSelectionModel
+    model.toggle(1)
+    model.paged.load(true)
+    expect(menu.dropdown.isOpen()).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+    expect(model.paged.countError()).toBe(true)
+    model.paged.retry()
+    expect(model.paged.countError()).toBe(false)
+    expect(model.diff().itemsToAdd).toEqual([{ id: 1, name: 'one' }])
   })
 
   it('should allow sending an all-filtered selection that fits on the current page', () => {
@@ -432,7 +513,7 @@ describe('BulkEditorComponent', () => {
       const menu: FilterableDropdownComponent = fixture.debugElement.query(
         By.directive(FilterableDropdownComponent)
       ).componentInstance
-      const url = `${environment.apiBaseUrl}documents/filter_counts/?field=tags`
+      const url = `${environment.apiBaseUrl}documents/filter_counts/?field=tags&option_ids=12,22`
       menu.dropdown.open()
       const pending = httpTestingController.expectOne(url)
       expect(menu.dropdown.isOpen()).toBe(true)
@@ -477,7 +558,7 @@ describe('BulkEditorComponent', () => {
       ).componentInstance
       menu.dropdown.open()
       const pending = httpTestingController.expectOne(
-        `${environment.apiBaseUrl}documents/selection_data/`
+        `${environment.apiBaseUrl}documents/selection_data/?field=tags&option_ids=12,22`
       )
       ids.delete(1)
       ids.add(4)
@@ -494,7 +575,7 @@ describe('BulkEditorComponent', () => {
       .mockReturnValue(true)
     component.openTagsDropdown()
     const pending = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/filter_counts/?field=tags`
+      `${environment.apiBaseUrl}documents/filter_counts/?field=tags&option_ids=12,22`
     )
     documentListViewService.excluded.add(4)
     pending.flush(selectionData.selected_tags)
@@ -507,7 +588,7 @@ describe('BulkEditorComponent', () => {
       .mockReturnValue(true)
     component.openTagsDropdown()
     const pending = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/filter_counts/?field=tags`
+      `${environment.apiBaseUrl}documents/filter_counts/?field=tags&option_ids=12,22`
     )
     documentListViewService.excluded.add(4)
     jest
@@ -543,11 +624,15 @@ describe('BulkEditorComponent', () => {
 
     component.openTagsDropdown()
 
-    expect(getSelectionDataSpy).toHaveBeenCalledWith({
-      all: true,
-      filters: { title_search: 'apple' },
-      excluded_documents: [4],
-    })
+    expect(getSelectionDataSpy).toHaveBeenCalledWith(
+      {
+        all: true,
+        filters: { title_search: 'apple' },
+        excluded_documents: [4],
+      },
+      'tags',
+      [12, 22]
+    )
     expect(component.tagDocumentCounts()).toEqual(
       adjustedSelectionData.selected_tags
     )
@@ -2005,12 +2090,13 @@ describe('BulkEditorComponent', () => {
     expect(modalServiceOpenSpy).toHaveBeenCalledWith(TagEditDialogComponent, {
       backdrop: 'static',
     })
-    expect(tagListAllSpy).toHaveBeenCalled()
+    expect(tagListAllSpy).not.toHaveBeenCalled()
 
     expect(tagSelectionModelToggleSpy).toHaveBeenCalledWith(newTag.id)
-    expect(component.tagSelectionModel.items).toMatchObject(
-      [{ id: null, name: 'Not assigned' }].concat(tags.results as any)
-    )
+    expect(component.tagSelectionModel.items).toMatchObject([
+      { id: null, name: 'Not assigned' },
+      newTag,
+    ])
   })
 
   it('should support create new correspondent', () => {
@@ -2051,14 +2137,15 @@ describe('BulkEditorComponent', () => {
       CorrespondentEditDialogComponent,
       { backdrop: 'static' }
     )
-    expect(correspondentsListAllSpy).toHaveBeenCalled()
+    expect(correspondentsListAllSpy).not.toHaveBeenCalled()
 
     expect(correspondentSelectionModelToggleSpy).toHaveBeenCalledWith(
       newCorrespondent.id
     )
-    expect(component.correspondentSelectionModel.items).toEqual(
-      [{ id: null, name: 'Not assigned' }].concat(correspondents.results as any)
-    )
+    expect(component.correspondentSelectionModel.items).toEqual([
+      { id: null, name: 'Not assigned' },
+      newCorrespondent,
+    ])
   })
 
   it('should support create new document type', () => {
@@ -2096,14 +2183,15 @@ describe('BulkEditorComponent', () => {
       DocumentTypeEditDialogComponent,
       { backdrop: 'static' }
     )
-    expect(documentTypesListAllSpy).toHaveBeenCalled()
+    expect(documentTypesListAllSpy).not.toHaveBeenCalled()
 
     expect(documentTypeSelectionModelToggleSpy).toHaveBeenCalledWith(
       newDocumentType.id
     )
-    expect(component.documentTypeSelectionModel.items).toEqual(
-      [{ id: null, name: 'Not assigned' }].concat(documentTypes.results as any)
-    )
+    expect(component.documentTypeSelectionModel.items).toEqual([
+      { id: null, name: 'Not assigned' },
+      newDocumentType,
+    ])
   })
 
   it('should support create new storage path', () => {
@@ -2141,14 +2229,15 @@ describe('BulkEditorComponent', () => {
       StoragePathEditDialogComponent,
       { backdrop: 'static' }
     )
-    expect(storagePathsListAllSpy).toHaveBeenCalled()
+    expect(storagePathsListAllSpy).not.toHaveBeenCalled()
 
     expect(storagePathsSelectionModelToggleSpy).toHaveBeenCalledWith(
       newStoragePath.id
     )
-    expect(component.storagePathsSelectionModel.items).toEqual(
-      [{ id: null, name: 'Not assigned' }].concat(storagePaths.results as any)
-    )
+    expect(component.storagePathsSelectionModel.items).toEqual([
+      { id: null, name: 'Not assigned' },
+      newStoragePath,
+    ])
   })
 
   it('should support create new custom field', () => {

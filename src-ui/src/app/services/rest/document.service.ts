@@ -471,19 +471,32 @@ export class DocumentService extends AbstractPaperlessService<Document> {
     )
   }
 
-  getFilterCounts(field: FilterCountField, rules: FilterRule[]) {
+  getFilterCounts(
+    field: FilterCountField,
+    rules: FilterRule[],
+    ids?: number[]
+  ) {
     return this.http.get<SelectionDataItem[]>(
       this.getResourceUrl(null, 'filter_counts'),
-      { params: { field, ...queryParamsFromFilterRules(rules) } }
+      {
+        params: {
+          field,
+          ...queryParamsFromFilterRules(rules),
+          ...(ids && { option_ids: ids.join(',') }),
+        },
+      }
     )
   }
 
   getSelectionData(
-    selection: DocumentSelectionQuery
+    selection: DocumentSelectionQuery,
+    field?: FilterCountField,
+    ids?: number[]
   ): Observable<SelectionData> {
     return this.http.post<SelectionData>(
       this.getResourceUrl(null, 'selection_data'),
-      selection
+      selection,
+      ids ? { params: { field, option_ids: ids.join(',') } } : {}
     )
   }
 
