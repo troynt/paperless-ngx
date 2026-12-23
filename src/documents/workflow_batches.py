@@ -1,8 +1,8 @@
 """Durable, sequential execution of manual workflows.
 
 The parent task row serializes claims, checkpoints and user commands. Only
-the first remaining batch is scheduled. Its claim identifies the document
-that may already have produced external effects if the worker disappears.
+the first remaining batch is scheduled. The claim identifies the worker;
+in_flight marks a document whose actions may already have taken effect.
 """
 
 import logging
@@ -22,6 +22,7 @@ from celery import shared_task
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.db import DatabaseError
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -176,17 +177,17 @@ def control(task_id: int, user: User, action: object) -> None:
     if action == "retry":
         failures = task.workflowfailure_set.order_by("document_id")
         _create_batches(task, failures.values_list("document_id", flat=True).iterator())
-        failures.delete()
         progress["processed"] -= progress["failed"]
-        progress["failed"] = 0
-    batch = task.workflowbatch_set.earliest("pk")
+        progress["retry_pending"] = progress["failed"]
+    batch = task.workflowbatch_set.select_for_update().earliest("pk")
     if action == "cancel":
-        task.workflowbatch_set.filter(claim__isnull=True).delete()
+        task.workflowbatch_set.filter(in_flight=False).delete()
         _save(task, "cancelled")
     elif action == "pause":
-        if not batch.claim:
+        if not batch.in_flight:
+            batch.claim = None
             batch.recover_at = None
-            batch.save(update_fields=["recover_at"])
+            batch.save(update_fields=["claim", "recover_at"])
         _save(task, "paused")
     else:
         task.acknowledged = False
@@ -241,6 +242,19 @@ def _claim(
     return batch, user, workflow, task.input_data["filter_documents"]
 
 
+def _begin_document(batch: WorkflowBatch) -> bool:
+    # Pause, cancellation or recovery may have released this worker's claim
+    # since its last checkpoint. Do not start actions under a stale claim.
+    return bool(
+        WorkflowBatch.objects.filter(
+            pk=batch.pk,
+            position=batch.position,
+            claim=batch.claim,
+            in_flight=False,
+        ).update(in_flight=True),
+    )
+
+
 def _apply(
     document_id: int,
     workflow: Workflow,
@@ -256,6 +270,7 @@ def _apply(
             document=document,
             workflow_to_run=workflow,
             skip_matching=not filter_documents,
+            raise_on_dispatch_error=True,
         )
         flush_pending_file_moves()
     except Exception as exc:
@@ -285,23 +300,37 @@ def _checkpoint(
     interrupted: bool = False,
 ) -> bool:
     task = PaperlessTask.objects.select_for_update().filter(pk=batch.task_id).first()
-    if (
-        not task
-        or not WorkflowBatch.objects.filter(
-            pk=batch.pk,
-            claim=batch.claim,
-            position=batch.position,
-        ).exists()
-    ):
+    if not task or not WorkflowBatch.objects.filter(
+        pk=batch.pk,
+        claim=batch.claim,
+        position=batch.position,
+        in_flight=True,
+    ).update(in_flight=False, position=batch.position + 1):
         return False
     progress = _result(task)["progress"]
-    if outcome == "failed":
+    document_id = batch.document_ids[batch.position]
+    if interrupted and progress["state"] == "running":
+        # The time since the last checkpoint includes worker downtime.
+        progress["state"] = "interrupted"
+    if progress.get("retry_pending"):
+        progress["retry_pending"] -= 1
+        failure = task.workflowfailure_set.filter(document_id=document_id)
+        if outcome == "applied":
+            failure.delete()
+            progress["failed"] -= 1
+            progress["applied"] += 1
+        elif outcome == "failed":
+            failure.update(message=message)
+        # A skipped retry did not resolve the previous failure.
+    elif outcome == "failed":
         WorkflowFailure.objects.create(
             task=task,
-            document_id=batch.document_ids[batch.position],
+            document_id=document_id,
             message=message,
         )
-    progress[outcome] += 1
+        progress["failed"] += 1
+    else:
+        progress[outcome] += 1
     progress["processed"] += 1
     batch.position += 1
     state = progress["state"]
@@ -330,14 +359,13 @@ def _checkpoint(
     if release or state == "paused":
         batch.claim = None
         batch.recover_at = None
-        batch.save(update_fields=["claim", "recover_at", "position"])
+        batch.save(update_fields=["claim", "recover_at"])
         if state != "paused":
             _schedule(batch)
             state = "interrupted" if interrupted else "queued"
         _save(task, state)
         return False
 
-    batch.save(update_fields=["position"])
     _save(task, "running", notify=notify)
     return True
 
@@ -352,7 +380,7 @@ def process_batch(task_id: int, batch_id: int) -> None:
     # Yield early for slow actions, leaving headroom before the hard timeout.
     deadline = start + min(300, settings.CELERY_TASK_TIME_LIMIT * 0.75)
     with set_actor(user) if settings.AUDIT_LOG_ENABLED else nullcontext():
-        while True:
+        while _begin_document(batch):
             outcome, message = _apply(
                 batch.document_ids[batch.position],
                 workflow,
@@ -372,25 +400,54 @@ def process_batch(task_id: int, batch_id: int) -> None:
                 return
 
 
+@transaction.atomic
+def _recover_batch(task_id: int, batch_id: int) -> None:
+    task = PaperlessTask.objects.select_for_update().filter(pk=task_id).first()
+    batch = (
+        WorkflowBatch.objects.select_for_update()
+        .filter(
+            pk=batch_id,
+            task_id=task_id,
+            recover_at__lte=timezone.now(),
+        )
+        .first()
+    )
+    if not task or not batch:
+        return
+    if batch.in_flight:
+        _checkpoint(
+            batch,
+            "failed",
+            "Worker interrupted. Check for partial actions before retrying.",
+            release=True,
+            notify=True,
+            interrupted=True,
+        )
+    elif _result(task)["progress"]["state"] in ACTIVE:
+        if batch.claim:
+            batch.claim = None
+            batch.save(update_fields=["claim"])
+            _result(task)["progress"]["state"] = "interrupted"
+            _save(task, "interrupted")
+        _schedule(batch)
+
+
 @shared_task(ignore_result=True)
 def recover_workflows() -> None:
     overdue = WorkflowBatch.objects.filter(recover_at__lte=timezone.now())
     for task_id, batch_id in overdue.values_list("task_id", "pk"):
-        with transaction.atomic():
-            task = PaperlessTask.objects.select_for_update().filter(pk=task_id).first()
-            batch = overdue.filter(pk=batch_id).first()
-            if not task or not batch:
-                continue
-            if batch.claim:
-                # Never replay an in-flight document automatically: for example,
-                # a webhook may have been sent before the worker was killed.
-                _checkpoint(
-                    batch,
-                    "failed",
-                    "Worker interrupted. Check for partial actions before retrying.",
-                    release=True,
-                    notify=True,
-                    interrupted=True,
-                )
-            elif _result(task)["progress"]["state"] in ACTIVE:
-                _schedule(batch)
+        try:
+            _recover_batch(task_id, batch_id)
+        except (
+            DatabaseError,
+            KeyError,
+            ValueError,
+            TypeError,
+            IndexError,
+            RuntimeError,
+        ):
+            logger.exception(
+                "Could not recover workflow task %s batch %s",
+                task_id,
+                batch_id,
+            )

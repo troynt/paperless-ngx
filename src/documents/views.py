@@ -179,6 +179,7 @@ from documents.models import Tag
 from documents.models import UiSettings
 from documents.models import Workflow
 from documents.models import WorkflowAction
+from documents.models import WorkflowBatch
 from documents.models import WorkflowTrigger
 from documents.parsers import PageImageFormat
 from documents.parsers import ParseError
@@ -3153,13 +3154,20 @@ class DocumentSelectionMixin:
             user=user,
             filters=filters,
         )
-        if search_filtered_ids is not None:
+        # For large searches stream the permitted IDs in queryset order, rather
+        # than putting every search hit or exclusion into a single SQL IN list.
+        excluded = set(validated_data.get("excluded_documents", ()))
+        if search_filtered_ids is not None and len(search_filtered_ids) <= 500:
             filtered_documents = filtered_documents.filter(pk__in=search_filtered_ids)
-        if validated_data.get("excluded_documents"):
-            filtered_documents = filtered_documents.exclude(
-                pk__in=validated_data["excluded_documents"],
+            search_filtered_ids = None
+        hits = set(search_filtered_ids) if search_filtered_ids is not None else None
+        return [
+            pk
+            for pk in filtered_documents.values_list("pk", flat=True).iterator(
+                chunk_size=500,
             )
-        return list(filtered_documents.values_list("pk", flat=True))
+            if pk not in excluded and (hits is None or pk in hits)
+        ]
 
 
 def queue_bulk_operation(
@@ -5001,7 +5009,10 @@ class TasksViewSet(ReadOnlyModelViewSet[PaperlessTask]):
         else:
             task_ids = serializer.validated_data.get("tasks")
             tasks = queryset.filter(id__in=task_ids)
-        count = tasks.update(acknowledged=True)
+        # Hiding a paused run would also hide its only resume control.
+        count = tasks.exclude(
+            pk__in=WorkflowBatch.objects.values("task_id"),
+        ).update(acknowledged=True)
         return Response({"result": count})
 
     def get_permissions(self):

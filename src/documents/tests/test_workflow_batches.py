@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from typing import Any
 
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 
 from documents import workflow_batches as batches
@@ -11,6 +13,8 @@ from documents.models import PaperlessTask
 from documents.models import Tag
 from documents.models import Workflow
 from documents.models import WorkflowAction
+from documents.models import WorkflowActionEmail
+from documents.models import WorkflowActionWebhook
 from documents.models import WorkflowBatch
 from documents.models import WorkflowRun
 from documents.models import WorkflowTrigger
@@ -129,7 +133,14 @@ def test_failures_and_explicit_retry(
     run = mocker.patch.object(
         batches,
         "run_workflows",
-        side_effect=[True, ValueError("bad input"), True, True],
+        side_effect=[
+            True,
+            ValueError("bad input"),
+            True,
+            ValueError("retry failed"),
+            False,
+            True,
+        ],
     )
     mocker.patch.object(batches, "send_websocket_document_updated", side_effect=OSError)
     batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
@@ -141,16 +152,59 @@ def test_failures_and_explicit_retry(
         "results": [{"document_id": ids[1], "message": "ValueError: bad input"}],
     }
     assert admin_client.post(url, {"action": "retry"}, format="json").status_code == 200
+    assert (
+        admin_client.get(url).data["results"][0]["message"] == "ValueError: bad input"
+    )
+    batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
+    assert task.workflowfailure_set.get().message == "ValueError: retry failed"
+    # Skipping an unmatched document cannot clear the last error.
+    assert admin_client.post(url, {"action": "retry"}, format="json").status_code == 200
+    batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
+    assert task.workflowfailure_set.get().message == "ValueError: retry failed"
+    assert admin_client.post(url, {"action": "retry"}, format="json").status_code == 200
     send = mocker.patch("documents.signals.handlers.async_to_sync")
     mocker.patch.object(batches, "async_to_sync")
     with django_capture_on_commit_callbacks(execute=True):
         batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
-    assert send.return_value.call_args.args[1]["data"]["attempt"] == 2
+    assert send.return_value.call_args.args[1]["data"]["attempt"] == 4
     task.refresh_from_db()
     assert task.status == "success"
     assert task.result_data["progress"]["applied"] == 3
     assert not task.workflowfailure_set.exists()
-    assert [call.kwargs["document"].pk for call in run.call_args_list] == [*ids, ids[1]]
+    assert [call.kwargs["document"].pk for call in run.call_args_list] == ids + [
+        ids[1],
+    ] * 3
+
+
+@pytest.mark.parametrize("email", [True, False])
+@override_settings(EMAIL_ENABLED=True)
+def test_dispatch_error_is_retryable(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    *,
+    email: bool,
+) -> None:
+    if email:
+        action = WorkflowAction.objects.create(
+            type=WorkflowAction.WorkflowActionType.EMAIL,
+            email=WorkflowActionEmail.objects.create(to="recipient@example.com"),
+        )
+        target = "documents.workflows.actions.send_email"
+    else:
+        action = WorkflowAction.objects.create(
+            type=WorkflowAction.WorkflowActionType.WEBHOOK,
+            webhook=WorkflowActionWebhook.objects.create(url="https://example.com"),
+        )
+        target = "documents.workflows.actions.send_webhook.apply_async"
+    workflow.actions.set([action])
+    mocker.patch(target, side_effect=[OSError("dispatch failed"), 1])
+    mocker.patch.object(batches, "send_websocket_document_updated")
+    ids = [doc.pk for doc in DocumentFactory.create_batch(2)]
+    task = queue(admin_client, workflow, ids)
+    batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
+    assert task.workflowfailure_set.get().document_id == ids[0]
+    assert WorkflowRun.objects.get(workflow=workflow).document_id == ids[1]
 
 
 def test_pause_resume_and_cancel(
@@ -187,6 +241,11 @@ def test_pause_resume_and_cancel(
     batches.process_batch(task.pk, batch.pk)
     batches.process_batch(task.pk, batch.pk)
     assert run.call_count == 1
+    for payload in ({"all": True}, {"tasks": [task.pk]}):
+        response = admin_client.post("/api/tasks/acknowledge/", payload, format="json")
+        assert response.status_code == 200
+        task.refresh_from_db()
+        assert not task.acknowledged
     assert (
         admin_client.post(url, {"action": "resume"}, format="json").status_code == 200
     )
@@ -240,6 +299,64 @@ def test_recovery_does_not_replay_uncertain_actions(
     assert task.result_data["progress"]["processed"] == 3
     assert task.workflowfailure_set.get().document_id == ids[1]
     assert [call.kwargs["document"].pk for call in run.call_args_list] == ids
+
+
+def test_recovery_between_documents_preserves_next_document_and_elapsed_time(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    dispatch: Mock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    ids = [doc.pk for doc in DocumentFactory.create_batch(2)]
+    task = queue(admin_client, workflow, ids)
+    batch = task.workflowbatch_set.get()
+    run = mocker.patch.object(batches, "run_workflows", return_value=True)
+    original = batches._begin_document
+    begin = mocker.patch.object(batches, "_begin_document")
+
+    def interrupt_before_second(current: WorkflowBatch) -> bool:
+        if current.position:
+            raise SystemExit
+        return original(current)
+
+    begin.side_effect = interrupt_before_second
+    with pytest.raises(SystemExit):
+        batches.process_batch(task.pk, batch.pk)
+    mocker.stop(begin)
+    task.refresh_from_db()
+    assert task.result_data
+    elapsed = task.result_data["progress"]["elapsed_seconds"]
+    task.result_data["progress"]["updated_at"] = (
+        timezone.now() - timedelta(hours=1)
+    ).isoformat()
+    task.save(update_fields=["result_data"])
+    task.workflowbatch_set.update(recover_at=timezone.now())
+    with django_capture_on_commit_callbacks(execute=True):
+        batches.recover_workflows()
+    dispatch.assert_called_once_with(task.pk, batch.pk)
+    task.refresh_from_db()
+    assert task.result_data["progress"]["elapsed_seconds"] == elapsed
+    batches.process_batch(task.pk, batch.pk)
+    assert [call.kwargs["document"].pk for call in run.call_args_list] == ids
+    assert not task.workflowfailure_set.exists()
+
+
+def test_bad_recovery_does_not_block_another_run(
+    admin_client: APIClient,
+    workflow: Workflow,
+    dispatch: Mock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    ids = [doc.pk for doc in DocumentFactory.create_batch(2)]
+    broken = queue(admin_client, workflow, ids)
+    healthy = queue(admin_client, workflow, ids)
+    broken.result_data = {}
+    broken.save(update_fields=["result_data"])
+    WorkflowBatch.objects.update(recover_at=timezone.now())
+    with django_capture_on_commit_callbacks(execute=True):
+        batches.recover_workflows()
+    dispatch.assert_called_once_with(healthy.pk, healthy.workflowbatch_set.get().pk)
 
 
 def test_large_selection_only_publishes_head(

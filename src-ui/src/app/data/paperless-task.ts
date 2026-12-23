@@ -48,6 +48,7 @@ export interface WorkflowProgress {
   skipped: number
   failed: number
   updated_at: string
+  retry_pending?: number
   elapsed_seconds: number
 }
 

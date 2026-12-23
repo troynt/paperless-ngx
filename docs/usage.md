@@ -633,15 +633,20 @@ it does not confirm delivery of a separate background action such as a webhook. 
 that did not match the filters or are no longer available.
 
 The person who started the run can view failure details, pause, resume or cancel it from **Tasks**.
+Dismissal leaves unfinished workflows visible so they can be resumed or cancelled.
 The current document may finish; cancelling does not undo changes. Each batch checks permissions and uses
 the current workflow definition.
 If the workflow becomes unavailable or permissions change, correct the problem before resuming.
 
 Paperless uses the task scheduler (Celery beat) to recover unfinished work. After a worker disappears, recovery
-can take up to the configured worker timeout plus two minutes. Paperless continues with the next document and
-lists the interrupted document as a failure because it may already have been changed. Once processing finishes,
-review the failures before choosing **Retry failed**. Retrying runs the whole workflow on those documents,
-which can repeat actions such as sending email or calling a webhook.
+can take up to the configured worker timeout plus two minutes. If the worker stopped between documents, the
+next document runs normally. If it stopped during a document, Paperless lists that document as a failure
+because some actions may already have taken effect. The estimated time remaining excludes the recovery wait.
+
+Failed email sends and errors queueing webhooks appear in the failure list. This does not include later delivery
+failures from a webhook that was queued successfully. Review failures before choosing **Retry failed**: retrying
+runs the whole workflow again, which can repeat emails or webhooks. Failure details remain visible until the
+workflow succeeds on that document. A document that no longer matches the filters stays on the failure list.
 
 ### Workflow Actions
 

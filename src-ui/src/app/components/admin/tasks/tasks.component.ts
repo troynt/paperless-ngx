@@ -347,10 +347,27 @@ export class TasksComponent
     this.dismissTasks(task)
   }
 
+  canDismiss(task: PaperlessTask): boolean {
+    const progress = this.workflowProgress(task)
+    return (
+      !progress ||
+      ['completed', 'completed_with_errors', 'cancelled'].includes(
+        progress.state
+      )
+    )
+  }
+
+  hasDismissible(tasks: PaperlessTask[]): boolean {
+    return tasks.some((task) => this.canDismiss(task))
+  }
+
   dismissTasks(task: PaperlessTask = undefined) {
+    if (task && !this.canDismiss(task)) return
     let tasks = task ? new Set([task.id]) : new Set(this.selectedTasks.values())
     if (!task && tasks.size == 0) {
-      tasks = new Set(this.visibleTasks.map((t) => t.id))
+      tasks = new Set(
+        this.visibleTasks.filter((t) => this.canDismiss(t)).map((t) => t.id)
+      )
     }
 
     if (tasks.size > 1) {
@@ -416,13 +433,16 @@ export class TasksComponent
   }
 
   toggleSelected(task: PaperlessTask) {
+    if (!this.canDismiss(task)) return
     this.selectedTasks.has(task.id)
       ? this.selectedTasks.delete(task.id)
       : this.selectedTasks.add(task.id)
   }
 
   toggleSection(section: TaskSection, event: PointerEvent) {
-    const sectionTasks = this.tasksForSection(section)
+    const sectionTasks = this.tasksForSection(section).filter((task) =>
+      this.canDismiss(task)
+    )
     if ((event.target as HTMLInputElement).checked) {
       sectionTasks.forEach((task) => this.selectedTasks.add(task.id))
     } else {
@@ -431,8 +451,10 @@ export class TasksComponent
   }
 
   areAllSelected(tasks: PaperlessTask[]): boolean {
+    const eligible = tasks.filter((task) => this.canDismiss(task))
     return (
-      tasks.length > 0 && tasks.every((task) => this.selectedTasks.has(task.id))
+      eligible.length > 0 &&
+      eligible.every((task) => this.selectedTasks.has(task.id))
     )
   }
 

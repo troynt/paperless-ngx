@@ -660,6 +660,7 @@ def run_workflows(
     original_file: Path | None = None,
     *,
     skip_matching: bool = False,
+    raise_on_dispatch_error: bool = False,
 ) -> tuple[DocumentMetadataOverrides, str] | bool | None:
     """
     Execute workflows matching a document for the given trigger. When `overrides` is provided
@@ -761,6 +762,7 @@ def run_workflows(
                         logging_group,
                         original_file,
                         trigger_type,
+                        raise_on_error=raise_on_dispatch_error,
                     )
                 elif action.type == WorkflowAction.WorkflowActionType.WEBHOOK:
                     context = build_workflow_action_context(document, overrides)
@@ -770,6 +772,7 @@ def run_workflows(
                         context,
                         logging_group,
                         original_file,
+                        raise_on_error=raise_on_dispatch_error,
                     )
                 elif action.type == WorkflowAction.WorkflowActionType.PASSWORD_REMOVAL:
                     execute_password_removal_action(

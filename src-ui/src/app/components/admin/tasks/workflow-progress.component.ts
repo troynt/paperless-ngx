@@ -112,11 +112,12 @@ export class WorkflowProgressComponent extends ComponentWithPermissions {
   readonly failurePage = signal<number | undefined>(undefined)
   readonly failurePageSize = 25
   private readonly failureCount = computed(() => this.progress().failed)
+  private readonly retryPending = computed(() => this.progress().retry_pending)
   readonly failures = rxResource({
     params: () => {
       const page = this.failurePage()
       return this.isOwner() && page && this.failureCount()
-        ? { page, failed: this.failureCount() }
+        ? { page, failed: this.failureCount(), pending: this.retryPending() }
         : undefined
     },
     stream: ({ params }) =>

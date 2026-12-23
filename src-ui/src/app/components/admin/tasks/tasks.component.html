@@ -9,7 +9,7 @@
     <button class="btn btn-sm btn-outline-secondary me-2" (click)="clearSelection()" [hidden]="selectedTasks.size === 0">
       <pngx-bs-icon name="x" class="me-1"></pngx-bs-icon><ng-container i18n>Clear selection</ng-container>
     </button>
-    <button class="btn btn-sm btn-outline-primary me-2" (click)="dismissTasks()" *pngxIfPermissions="{ action: PermissionAction.Change, type: PermissionType.PaperlessTask }" [disabled]="visibleTasks.length === 0">
+    <button class="btn btn-sm btn-outline-primary me-2" (click)="dismissTasks()" *pngxIfPermissions="{ action: PermissionAction.Change, type: PermissionType.PaperlessTask }" [disabled]="!hasDismissible(visibleTasks)">
       <pngx-bs-icon name="check2-all" class="me-1"></pngx-bs-icon>{{dismissButtonText}}
     </button>
     <button class="btn btn-sm btn-outline-primary me-2" (click)="dismissAllTasks()" *pngxIfPermissions="{ action: PermissionAction.Change, type: PermissionType.PaperlessTask }" [disabled]="totalTasks() === 0">
@@ -143,7 +143,7 @@
                 type="checkbox"
                 class="form-check-input"
                 [id]="'all-tasks-' + section"
-                [disabled]="tasks.length === 0"
+                [disabled]="!hasDismissible(tasks)"
                 [checked]="areAllSelected(tasks)"
                 (click)="toggleSection(section, $event); $event.stopPropagation();"
                 (keydown)="toggleSection(section, $event); $event.stopPropagation();" />
@@ -168,6 +168,7 @@
                   type="checkbox"
                   class="form-check-input"
                   id="task{{task.id}}"
+                  [disabled]="!canDismiss(task)"
                   [checked]="selectedTasks.has(task.id)"
                   (click)="toggleSelected(task); $event.stopPropagation();"
                   (keydown)="toggleSelected(task); $event.stopPropagation();" />
@@ -224,7 +225,7 @@
             </td>
             <td class="actions-col">
               <div class="btn-group" role="group">
-                <button class="btn btn-sm btn-outline-secondary" (click)="dismissTask(task); $event.stopPropagation();" *pngxIfPermissions="{ action: PermissionAction.Change, type: PermissionType.PaperlessTask }">
+                <button class="btn btn-sm btn-outline-secondary" [disabled]="!canDismiss(task)" (click)="dismissTask(task); $event.stopPropagation();" *pngxIfPermissions="{ action: PermissionAction.Change, type: PermissionType.PaperlessTask }">
                   <pngx-bs-icon name="check" class="me-1"></pngx-bs-icon><ng-container i18n>Dismiss</ng-container>
                 </button>
                 <ng-container *pngxIfPermissions="{ action: PermissionAction.View, type: PermissionType.Document }">

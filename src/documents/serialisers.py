@@ -1878,8 +1878,6 @@ class DocumentSelectionSerializer(DocumentListSerializer):
                 "documents is required unless all is true.",
             )
 
-        documents = attrs["documents"]
-        self._validate_document_id_list(documents)
         return attrs
 
 

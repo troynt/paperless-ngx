@@ -1028,6 +1028,21 @@ describe('TasksComponent', () => {
       expect(panel()).toBeNull()
     })
 
+    it('keeps paused runs out of dismissal selections', () => {
+      const paused: PaperlessTask = {
+        ...task,
+        result_data: { progress: { ...progress, state: 'paused' } },
+      }
+      component.pagedTasks.set([paused, tasks[0]])
+      fixture.detectChanges()
+      component.toggleSelected(paused)
+      expect(component.selectedTasks.size).toBe(0)
+      expect(component.canDismiss(paused)).toBe(false)
+      const dismiss = jest.spyOn(tasksService, 'dismissTasks')
+      component.dismissTasks()
+      expect(dismiss).toHaveBeenCalledWith(new Set([tasks[0].id]))
+    })
+
     it('updates only visible matches with auto refresh on and survives an older poll', () => {
       const next = {
         ...progress,

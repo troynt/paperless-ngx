@@ -21,6 +21,9 @@
     <span i18n>Applied: {{ p.applied | number }}</span>
     <span i18n>Skipped: {{ p.skipped | number }}</span>
     <span [class.text-danger]="p.failed > 0" i18n>Failed: {{ p.failed | number }}</span>
+    @if (p.retry_pending) {
+      <span i18n>Awaiting retry: {{ p.retry_pending | number }}</span>
+    }
     @if (isOwner() && p.failed > 0) {
       <button type="button" class="btn btn-link btn-sm p-0" [attr.aria-expanded]="!!failurePage()"
         (click)="failurePage.set(failurePage() ? undefined : 1)">

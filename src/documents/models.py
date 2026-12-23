@@ -1101,6 +1101,7 @@ class WorkflowBatch(models.Model):
     document_ids = models.JSONField()
     position = models.PositiveIntegerField(default=0)
     claim = models.UUIDField(null=True)
+    in_flight = models.BooleanField(default=False)
     recover_at = models.DateTimeField(null=True, db_index=True)
 
     def __str__(self) -> str:
