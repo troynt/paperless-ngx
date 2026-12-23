@@ -643,6 +643,10 @@ can take up to the configured worker timeout plus two minutes. If the worker sto
 next document runs normally. If it stopped during a document, Paperless lists that document as a failure
 because some actions may already have taken effect. The estimated time remaining excludes the recovery wait.
 
+If a worker stops before it confirms that an action was queued, recovery flags the document for manual review
+instead of sending the action again. Confirmed actions stay pending until their outcome is known, even if the
+result has expired. A missing result alone does not mean an action failed.
+
 If an action fails after its retries or is revoked, the document appears in the failure list.
 Pausing or cancelling does not revoke actions that were already sent to workers.
 Review failures before choosing **Retry failed**: retrying

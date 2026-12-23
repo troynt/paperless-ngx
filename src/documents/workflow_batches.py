@@ -21,6 +21,7 @@ from auditlog.context import set_actor  # type: ignore[import-untyped]
 from celery import Task
 from celery import shared_task
 from celery import states
+from celery.exceptions import BackendGetMetaError
 from celery.result import AsyncResult
 from celery.signals import task_failure
 from celery.signals import task_postrun
@@ -31,6 +32,7 @@ from django.contrib.auth.models import User
 from django.db import DatabaseError
 from django.db import transaction
 from django.utils import timezone
+from redis.exceptions import RedisError
 from rest_framework.exceptions import ValidationError
 
 from documents import bulk_edit
@@ -239,7 +241,9 @@ def _claim(
             parameters=task.input_data,
         )
     ):
-        batch.recover_at = None
+        batch.recover_at = (
+            _recheck_at() if _result(task)["progress"].get("waiting") else None
+        )
         batch.save(update_fields=["recover_at"])
         _result(task)["error_message"] = (
             "Insufficient permissions to run workflow."
@@ -282,6 +286,7 @@ def _dispatch(
         batch=batch,
         position=batch.position,
         task_id=f"{ACTION_PREFIX}{uuid.uuid4()}",
+        dispatch_confirmed=False,
     )
     published = False
     try:
@@ -290,6 +295,8 @@ def _dispatch(
     finally:
         if not published:
             action.delete()
+    action.dispatch_confirmed = True
+    action.save(update_fields=["dispatch_confirmed"])
 
 
 def _apply(
@@ -418,6 +425,12 @@ def _action_finished(task_id: str, state: str) -> None:
     )
     if batch.position == len(batch.document_ids) and not progress["waiting"]:
         _finish_batch(task, batch)
+    elif task.is_complete:
+        # A failed permission recheck stopped dispatch. Keep the original
+        # failure and completion time while earlier actions finish.
+        progress["updated_at"] = timezone.now().isoformat()
+        task.save(update_fields=["result_data"])
+        transaction.on_commit(partial(_notify, task, progress_only=True), robust=True)
     else:
         _save(
             task,
@@ -550,6 +563,27 @@ def process_batch(task_id: int, batch_id: int) -> None:
                 return
 
 
+def _reconcile_actions(batch_id: int) -> bool:
+    # No database locks while consulting the result backend. PENDING alone
+    # cannot distinguish a queued task from a lost message or expired result.
+    pending = WorkflowBatchAction.objects.filter(batch_id=batch_id, finished=False)
+    can_recover = True
+    for child_id, confirmed in pending.values_list("task_id", "dispatch_confirmed"):
+        try:
+            state = AsyncResult(child_id).state
+        except (RedisError, BackendGetMetaError):
+            logger.exception("Could not read workflow action result %s", child_id)
+            if not confirmed:
+                # Don't abandon a reservation while evidence of delivery is unavailable.
+                can_recover = False
+            continue
+        if state in states.READY_STATES:
+            _action_finished(child_id, state)
+        elif not confirmed and state in (states.STARTED, states.RETRY, states.RECEIVED):
+            pending.filter(pk=child_id).update(dispatch_confirmed=True)
+    return can_recover
+
+
 @transaction.atomic
 def _recover_batch(task_id: int, batch_id: int) -> None:
     task = PaperlessTask.objects.select_for_update().filter(pk=task_id).first()
@@ -565,10 +599,21 @@ def _recover_batch(task_id: int, batch_id: int) -> None:
     if not task or not batch:
         return
     if batch.in_flight:
+        # A killed publisher cannot run its finally block. Only abandon
+        # reservations for this interrupted document, never queued siblings.
+        unconfirmed = batch.workflowbatchaction_set.filter(
+            position=batch.position,
+            dispatch_confirmed=False,
+            finished=False,
+        ).update(finished=True)
         _checkpoint(
             batch,
             "failed",
-            "Worker interrupted. Check for partial actions before retrying.",
+            (
+                "Action dispatch was not confirmed. Check for partial actions before retrying."
+                if unconfirmed
+                else "Worker interrupted. Check for partial actions before retrying."
+            ),
             release=True,
             notify=True,
             interrupted=True,
@@ -596,15 +641,8 @@ def recover_workflows() -> None:
     overdue = WorkflowBatch.objects.filter(recover_at__lte=timezone.now())
     for task_id, batch_id in overdue.values_list("task_id", "pk"):
         try:
-            _recover_batch(task_id, batch_id)
-            # Reconcile missed terminal signals without waiting for results or
-            # holding a database lock while querying the Celery backend.
-            pending = WorkflowBatchAction.objects.filter(
-                batch_id=batch_id,
-                finished=False,
-            )
-            for child_id in pending.values_list("task_id", flat=True):
-                _action_finished(child_id, AsyncResult(child_id).state)
+            if _reconcile_actions(batch_id):
+                _recover_batch(task_id, batch_id)
         except (
             DatabaseError,
             KeyError,

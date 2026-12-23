@@ -12,6 +12,7 @@ from celery.signals import task_postrun
 from celery.signals import task_revoked
 from django.test import override_settings
 from django.utils import timezone
+from redis.exceptions import RedisError
 
 from documents import workflow_batches as batches
 from documents.models import PaperlessTask
@@ -434,6 +435,131 @@ def test_pause_resume_and_cancel(
     assert (
         admin_client.post(url, {"action": "resume"}, format="json").status_code == 400
     )
+
+
+def test_interrupted_publication_keeps_confirmed_actions_pending(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    dispatch: Mock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    ids = [doc.pk for doc in DocumentFactory.create_batch(2)]
+    task = queue(admin_client, workflow, ids)
+    batch = task.workflowbatch_set.get()
+    claim = batches._claim(task.pk, batch.pk)
+    assert claim
+    batch = claim[0]
+    assert batches._begin_document(batch)
+    # A crash after reserving the second ID leaves only the first publish confirmed.
+    child = mocker.Mock()
+    batches._dispatch(batch, child, {})
+    first = child.apply_async.call_args.kwargs["task_id"]
+    WorkflowBatchAction.objects.create(
+        batch=batch,
+        position=0,
+        task_id="workflow-action-unconfirmed",
+        dispatch_confirmed=False,
+    )
+    mocker.patch.object(batches, "AsyncResult").return_value.state = states.PENDING
+    task.workflowbatch_set.update(recover_at=timezone.now())
+    with django_capture_on_commit_callbacks(execute=True):
+        batches.recover_workflows()
+    dispatch.assert_called_once_with(task.pk, batch.pk)
+    batches.process_batch(task.pk, batch.pk)
+    task.refresh_from_db()
+    assert task.result_data
+    assert task.result_data["progress"]["waiting"] == 1
+    assert task.result_data["progress"]["processed"] == 1
+    task.workflowbatch_set.update(recover_at=timezone.now())
+    batches.recover_workflows()
+    task.refresh_from_db()
+    assert not task.is_complete
+    task_postrun.send(sender=None, task_id=first, state=states.SUCCESS)
+    task.refresh_from_db()
+    assert task.result_data["progress"]["state"] == "completed_with_errors"
+    failure = task.workflowfailure_set.get()
+    assert failure.document_id == ids[0]
+    assert "dispatch was not confirmed" in failure.message
+    child.apply_async.assert_called_once()
+
+
+def test_recovery_isolates_redis_errors_and_respects_retry_evidence(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    dispatch: Mock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    ids = [doc.pk for doc in DocumentFactory.create_batch(2)]
+    task = queue(admin_client, workflow, ids)
+    other = queue(admin_client, workflow, ids)
+    claim = batches._claim(task.pk, task.workflowbatch_set.get().pk)
+    assert claim
+    batch = claim[0]
+    assert batches._begin_document(batch)
+    action = WorkflowBatchAction.objects.create(
+        batch=batch,
+        position=0,
+        task_id="workflow-action-retrying",
+        dispatch_confirmed=False,
+    )
+    result = mocker.patch.object(batches, "AsyncResult")
+    result.side_effect = RedisError("backend unavailable")
+    WorkflowBatch.objects.update(recover_at=timezone.now())
+    with django_capture_on_commit_callbacks(execute=True):
+        batches.recover_workflows()
+    dispatch.assert_called_once_with(other.pk, other.workflowbatch_set.get().pk)
+    batch.refresh_from_db()
+    assert batch.in_flight
+    result.side_effect = None
+    result.return_value.state = states.RETRY
+    batches.recover_workflows()
+    action.refresh_from_db()
+    assert action.dispatch_confirmed
+    assert not action.finished
+    assert not task.workflowfailure_set.exists()
+
+
+def test_failed_recheck_still_recovers_previous_child(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    dispatch: Mock,
+) -> None:
+    task = queue(
+        admin_client,
+        workflow,
+        [doc.pk for doc in DocumentFactory.create_batch(2)],
+    )
+    claim = batches._claim(task.pk, task.workflowbatch_set.get().pk)
+    assert claim
+    batch = claim[0]
+    assert batches._begin_document(batch)
+    batches._dispatch(batch, mocker.Mock(), {})
+    batches._checkpoint(batch, "applied", "", release=True, notify=False)
+    mocker.patch.object(
+        batches,
+        "has_document_operation_permissions",
+        return_value=False,
+    )
+    batches.process_batch(task.pk, batch.pk)
+    task.refresh_from_db()
+    assert task.status == "failure"
+    failed_at = task.date_done
+    batch.refresh_from_db()
+    assert batch.recover_at is not None
+    task.workflowbatch_set.update(recover_at=timezone.now())
+    mocker.patch.object(batches, "AsyncResult").return_value.state = states.SUCCESS
+    batches.recover_workflows()
+    task.refresh_from_db()
+    assert task.result_data
+    assert task.result_data["progress"]["waiting"] == 0
+    assert task.result_data["progress"]["processed"] == 1
+    assert task.status == "failure"
+    assert task.date_done == failed_at
+    assert task.workflowbatch_set.get().recover_at is None
+    dispatch.assert_not_called()
 
 
 def test_recovery_does_not_replay_uncertain_actions(

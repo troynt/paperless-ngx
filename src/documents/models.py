@@ -1114,6 +1114,7 @@ class WorkflowBatchAction(models.Model):
     task_id = models.CharField(max_length=72, primary_key=True)
     batch = models.ForeignKey(WorkflowBatch, on_delete=models.CASCADE)
     position = models.PositiveIntegerField()
+    dispatch_confirmed = models.BooleanField()
     finished = models.BooleanField(default=False)
     error = models.CharField(max_length=500, blank=True)
 
