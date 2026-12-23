@@ -1,5 +1,6 @@
 <div class="btn-group w-100" ngbDropdown role="group" (openChange)="dropdownOpenChange($event)" #dropdown="ngbDropdown" (keydown)="listKeyDown($event)" [popperOptions]="popperOptions" [autoClose]="!creating()">
-  <button class="btn btn-sm" id="dropdown_{{name}}" ngbDropdownToggle [ngClass]="!editing && selectionModel.selectionSize() > 0 ? 'btn-primary' : 'btn-outline-primary'" [disabled]="disabled" [aria-label]="title">
+  <button class="btn btn-sm" id="dropdown_{{name}}" ngbDropdownToggle [ngClass]="!editing && selectionModel.selectionSize() > 0 ? 'btn-primary' : 'btn-outline-primary'" [disabled]="disabled" [aria-label]="title"
+    (mouseenter)="!disabled && !dropdown.isOpen() && hovered.emit(this)">
     <pngx-bs-icon name="{{icon}}"></pngx-bs-icon><div class="d-none d-sm-inline ms-1">{{title}}</div>
     @if (!editing && selectionModel.totalCount > 0) {
       <pngx-clearable-badge [number]="selectionModel.totalCount" [selected]="selectionModel.selectionSize() > 0" (cleared)="reset()"></pngx-clearable-badge>
@@ -30,40 +31,57 @@
       <div class="list-group-item">
         <div class="input-group input-group-sm">
           <input class="form-control" type="text" spellcheck="false" [(ngModel)]="filterText" [placeholder]="filterPlaceholder" (keyup.enter)="listFilterEnter()" #listFilterTextInput>
+          @if (!waitingForOptions && loadingCounts()) {
+            <span class="input-group-text" role="status">
+              <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+              <span class="visually-hidden" i18n>Loading document counts...</span>
+            </span>
+          }
         </div>
       </div>
+      @if (selectionModel.options?.state() === 'error') {
+        <div class="list-group-item text-danger small" role="alert">
+          <span i18n>Could not load options.</span>
+          <button type="button" class="btn btn-link btn-sm" (click)="selectionModel.options.load()" i18n>Retry</button>
+        </div>
+      } @else if (waitingForOptions || (editing && countsPending)) {
+        <div class="list-group-item small d-flex align-items-center gap-2" role="status">
+          <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <span i18n>Loading...</span>
+        </div>
+      }
       @if (selectionModel.items) {
         <cdk-virtual-scroll-viewport class="items" [itemSize]="FILTERABLE_BUTTON_HEIGHT_PX" #buttonsViewport [style.height.px]="scrollViewportHeight">
           <div *cdkVirtualFor="let item of filteredItems; trackBy: trackByItem; let i = index">
             <pngx-toggleable-dropdown-button
               [item]="item"
-              [hideCount]="hideCount(item)"
+              [hideCount]="countsPending || hideCount(item)"
               [opacifyCount]="!editing"
               [state]="selectionModel.get(item.id)"
               [count]="getUpdatedDocumentCount(item.id)"
               (toggled)="selectionModel.toggle(item.id)"
               (exclude)="excludeClicked(item.id)"
-              [disabled]="disabled">
+              [disabled]="disabled || (editing && countsPending)">
             </pngx-toggleable-dropdown-button>
           </div>
         </cdk-virtual-scroll-viewport>
       }
-      @if (editing) {
+      @if (editing && !waitingForOptions) {
         @if (filteredItems.length === 0 && createRef !== undefined && filterText?.length > 0) {
-          <button class="list-group-item list-group-item-action bg-light" (click)="createClicked()" [disabled]="disabled">
+          <button class="list-group-item list-group-item-action bg-light" (click)="createClicked()" [disabled]="disabled || countsPending">
             <span class="ms-2"><ng-container i18n>Create</ng-container> "{{filterText}}"</span>
             <pngx-bs-icon width="1.5em" height="1em" name="plus"></pngx-bs-icon>
           </button>
         }
         @if (filteredItems.length > 0) {
-          <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="applyClicked()" [disabled]="!modelIsDirty() || disabled">
+          <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="applyClicked()" [disabled]="!modelIsDirty() || disabled || countsPending">
             <span class="ms-2" [ngClass]="{'fw-bold': modelIsDirty()}" i18n>Apply</span>
             <pngx-bs-icon width="1.5em" height="1em" name="arrow-right"></pngx-bs-icon>
           </button>
         }
       }
-      @if (extraButtonTitle && (showExtraButtonIfEmpty || filteredItems?.length > 0)) {
-        <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="extraButtonClicked($event)" [disabled]="disabled">
+      @if (!waitingForOptions && extraButtonTitle && (showExtraButtonIfEmpty || filteredItems?.length > 0)) {
+        <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="extraButtonClicked($event)" [disabled]="disabled || (editing && countsPending)">
           <span class="ms-2 fw-bold">{{extraButtonTitle}}</span>
           <pngx-bs-icon width="1.5em" height="1em" name="arrow-right"></pngx-bs-icon>
         </button>

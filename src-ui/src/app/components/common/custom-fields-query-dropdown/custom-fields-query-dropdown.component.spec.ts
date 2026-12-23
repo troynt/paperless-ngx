@@ -5,7 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { NgbDateAdapter, NgbDropdownModule } from '@ng-bootstrap/ng-bootstrap'
 import { NgSelectModule } from '@ng-select/ng-select'
-import { of } from 'rxjs'
+import { of, Subject } from 'rxjs'
 import { CustomField, CustomFieldDataType } from 'src/app/data/custom-field'
 import {
   CUSTOM_FIELD_QUERY_OPERATORS_BY_GROUP,
@@ -93,8 +93,16 @@ describe('CustomFieldsQueryDropdownComponent', () => {
     fixture.detectChanges()
   })
 
-  it('should initialize custom fields on creation', () => {
+  it('prefetches fields on hover without starting a query', () => {
+    expect(customFieldsService.listAll).not.toHaveBeenCalled()
+    fixture.nativeElement
+      .querySelector('button')
+      .dispatchEvent(new MouseEvent('mouseenter'))
+    expect(component.dropdown.isOpen()).toBe(false)
+    expect(component.selectionModel.queries).toHaveLength(0)
     expect(component.customFields()).toEqual(customFields)
+    component.dropdown.open()
+    expect(customFieldsService.listAll).toHaveBeenCalledTimes(1)
   })
 
   it('should add an expression when opened if queries are empty', () => {
@@ -102,6 +110,26 @@ describe('CustomFieldsQueryDropdownComponent', () => {
     component.onOpenChange(true)
     expect(component.selectionModel.queries.length).toBe(1)
   })
+
+  it.each([true, false])(
+    'focuses delayed custom fields only if the menu stays open (open: %s)',
+    async (stayOpen) => {
+      const pending = new Subject<{ count: number; results: CustomField[] }>()
+      jest.mocked(customFieldsService.listAll).mockReturnValue(pending)
+      component.dropdown.open()
+      fixture.detectChanges()
+      await fixture.whenStable()
+      expect(component.fieldSelects.length).toBe(0)
+      if (!stayOpen) component.dropdown.close()
+      pending.next({ count: customFields.length, results: customFields })
+      pending.complete()
+      fixture.detectChanges()
+      await fixture.whenStable()
+      const input = fixture.nativeElement.querySelector('ng-select input')
+      expect(input).not.toBeNull()
+      expect(document.activeElement === input).toBe(stayOpen)
+    }
+  )
 
   it('should support reset the selection model', () => {
     component.selectionModel.addExpression()
@@ -228,6 +256,7 @@ describe('CustomFieldsQueryDropdownComponent', () => {
   })
 
   it('should support getting a custom field by ID', () => {
+    component.onOpenChange(true)
     expect(component.getCustomFieldByID(1)).toEqual(customFields[0])
   })
 

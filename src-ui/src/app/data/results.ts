@@ -1,5 +1,3 @@
-import { Document } from './document'
-
 export interface Results<T> {
   count: number
 
@@ -21,6 +19,9 @@ export interface SelectionData {
   selected_custom_fields: SelectionDataItem[]
 }
 
-export interface DocumentResults extends Results<Document> {
-  selection_data?: SelectionData
-}
+export type FilterCountField =
+  | 'tags'
+  | 'correspondents'
+  | 'document_types'
+  | 'storage_paths'
+  | 'custom_fields'

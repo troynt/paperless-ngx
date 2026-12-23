@@ -26,7 +26,7 @@ from documents.models import Workflow
 from documents.search import get_backend
 from documents.search import reset_backend
 from documents.search.queue import drain_pending_updates
-from documents.views import DocumentViewSet
+from documents.views import UnifiedSearchViewSet
 from paperless_mail.models import MailAccount
 from paperless_mail.models import MailRule
 from paperless_testing.dirs import DirectoriesMixin
@@ -373,7 +373,7 @@ class TestDocumentSearchApi(DirectoriesMixin, APITestCase):
         self.assertIn("all", response.data)
         self.assertCountEqual(response.data["all"], [d1.id, d2.id])
 
-    def test_search_with_include_selection_data(self) -> None:
+    def test_search_returns_filter_counts_separately(self) -> None:
         correspondent = Correspondent.objects.create(name="c1")
         doc_type = DocumentType.objects.create(name="dt1")
         storage_path = StoragePath.objects.create(name="sp1")
@@ -394,24 +394,43 @@ class TestDocumentSearchApi(DirectoriesMixin, APITestCase):
             doc.tags.add(tag)
             get_backend().add_or_update(doc)
 
-        with mock.patch.object(DocumentViewSet, "selection_data_batch_size", 1):
-            response = self.client.get(
-                "/api/documents/?query=bank&page_size=1&include_selection_data=true",
-            )
+        response = self.client.get(
+            "/api/documents/?query=bank&page_size=1&include_selection_data=true",
+        )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 2)
         self.assertEqual(len(response.data["results"]), 1)
-        for key, pk in (
-            ("selected_correspondents", correspondent.pk),
-            ("selected_document_types", doc_type.pk),
-            ("selected_storage_paths", storage_path.pk),
-            ("selected_tags", tag.pk),
+        self.assertNotIn("selection_data", response.data)
+        for field, pk in (
+            ("correspondents", correspondent.pk),
+            ("document_types", doc_type.pk),
+            ("storage_paths", storage_path.pk),
+            ("tags", tag.pk),
         ):
-            self.assertEqual(
-                response.data["selection_data"][key],
-                [{"id": pk, "document_count": 2}],
+            with self.subTest(field=field):
+                counts = self.client.get(
+                    "/api/documents/filter_counts/",
+                    {"field": field, "query": "bank", "page_size": 1},
+                )
+                self.assertEqual(counts.status_code, status.HTTP_200_OK)
+                self.assertEqual(counts.data, [{"id": pk, "document_count": 2}])
+
+    def test_filter_counts_intersect_search_and_filters_across_batches(self) -> None:
+        tag = Tag.objects.create(name="tag")
+        for i, title in enumerate(["bank", "bank", "bank", "other"]):
+            doc = Document.objects.create(title=title, checksum=str(i))
+            if i != 2:
+                doc.tags.add(tag)
+            get_backend().add_or_update(doc)
+
+        with mock.patch.object(UnifiedSearchViewSet, "filter_count_batch_size", 1):
+            response = self.client.get(
+                "/api/documents/filter_counts/",
+                {"field": "tags", "query": "bank", "tags__id__in": tag.pk},
             )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [{"id": tag.pk, "document_count": 2}])
 
     def test_search_custom_field_ordering(self) -> None:
         custom_field = CustomField.objects.create(

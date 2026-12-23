@@ -6,6 +6,7 @@ import {
   NumberSymbol,
 } from '@angular/common'
 import {
+  afterRenderEffect,
   Component,
   EventEmitter,
   inject,
@@ -24,7 +25,7 @@ import {
   NgbDropdownModule,
 } from '@ng-bootstrap/ng-bootstrap'
 import { NgSelectComponent, NgSelectModule } from '@ng-select/ng-select'
-import { first, Subject, Subscription, takeUntil } from 'rxjs'
+import { map, Subject, Subscription } from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { CustomField, CustomFieldDataType } from 'src/app/data/custom-field'
 import {
@@ -47,6 +48,7 @@ import { pngxPopperOptions } from 'src/app/utils/popper-options'
 import { matchesSearchText } from 'src/app/utils/text-search'
 import { LoadingComponentWithPermissions } from '../../loading-component/loading.component'
 import { ClearableBadgeComponent } from '../clearable-badge/clearable-badge.component'
+import { DropdownOptions } from '../dropdown-options'
 import { DocumentLinkComponent } from '../input/document-link/document-link.component'
 
 interface RelativeDate {
@@ -268,8 +270,17 @@ export class CustomFieldsQueryDropdownComponent extends LoadingComponentWithPerm
   @Input()
   applyOnClose = false
 
+  private dropdownMode = true
+
   @Input()
-  useDropdown: boolean = true
+  set useDropdown(value: boolean) {
+    this.dropdownMode = value
+    if (!value) this.fieldOptions.load()
+  }
+
+  get useDropdown() {
+    return this.dropdownMode
+  }
 
   private readonly idGenerator = inject(_IdGenerator)
   public readonly dropdownMenuId = this.idGenerator.getId(
@@ -293,6 +304,7 @@ export class CustomFieldsQueryDropdownComponent extends LoadingComponentWithPerm
   @ViewChild('dropdown') dropdown: NgbDropdown
 
   @ViewChildren(NgSelectComponent) fieldSelects!: QueryList<NgSelectComponent>
+  private readonly focusPending = signal(false)
 
   private _selectionModel: CustomFieldQueriesModel
 
@@ -322,6 +334,11 @@ export class CustomFieldsQueryDropdownComponent extends LoadingComponentWithPerm
   selectionModelChange = new EventEmitter<CustomFieldQueriesModel>()
 
   readonly customFields = signal<CustomField[]>([])
+  readonly fieldOptions = new DropdownOptions(
+    () =>
+      this.customFieldsService.listAll().pipe(map(({ results }) => results)),
+    (fields) => this.customFields.set(fields)
+  )
 
   public readonly today: string = new Date().toLocaleDateString('en-CA')
 
@@ -397,40 +414,35 @@ export class CustomFieldsQueryDropdownComponent extends LoadingComponentWithPerm
   constructor() {
     super()
     this.selectionModel = new CustomFieldQueriesModel()
-    this.getFields()
     this.reset()
+    afterRenderEffect(() => {
+      if (this.focusPending() && this.fieldOptions.state() === 'ready') {
+        this.focusPending.set(false)
+        this.fieldSelects.first?.focus()
+      }
+    })
   }
 
   public onOpenChange(open: boolean) {
-    if (open) {
-      if (this.selectionModel.queries.length === 0) {
-        this.selectionModel.addInitialAtom()
-      }
-      if (
-        this.selectionModel.queries.length === 1 &&
+    if (!open) {
+      this.focusPending.set(false)
+      return
+    }
+    this.fieldOptions.load()
+    if (this.selectionModel.queries.length === 0) {
+      this.selectionModel.addInitialAtom()
+    }
+    this.focusPending.set(
+      this.selectionModel.queries.length === 1 &&
         (
           (this.selectionModel.queries[0] as CustomFieldQueryExpression)
             ?.value[0] as CustomFieldQueryAtom
         )?.field === null
-      ) {
-        setTimeout(() => {
-          this.fieldSelects.first?.focus()
-        }, 0)
-      }
-    }
+    )
   }
 
   public get isActive(): boolean {
     return this.selectionModel.isValid()
-  }
-
-  private getFields() {
-    this.customFieldsService
-      .listAll()
-      .pipe(first(), takeUntil(this.unsubscribeNotifier))
-      .subscribe((result) => {
-        this.customFields.set(result.results)
-      })
   }
 
   public getCustomFieldByID(id: number): CustomField {

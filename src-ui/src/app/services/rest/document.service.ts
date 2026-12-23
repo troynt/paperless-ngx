@@ -13,7 +13,12 @@ import { DocumentMetadata } from 'src/app/data/document-metadata'
 import { DocumentSuggestions } from 'src/app/data/document-suggestions'
 import { FilterRule } from 'src/app/data/filter-rule'
 import { OcrZoneRunResponse } from 'src/app/data/ocr-template'
-import { Results, SelectionData } from 'src/app/data/results'
+import {
+  FilterCountField,
+  Results,
+  SelectionData,
+  SelectionDataItem,
+} from 'src/app/data/results'
 import { SETTINGS_KEYS } from 'src/app/data/ui-settings'
 import { BulkOperationResponse } from '../../data/bulk-operation'
 import { queryParamsFromFilterRules } from '../../utils/query-params'
@@ -463,6 +468,13 @@ export class DocumentService extends AbstractPaperlessService<Document> {
         ...request,
         from_webui: true,
       }
+    )
+  }
+
+  getFilterCounts(field: FilterCountField, rules: FilterRule[]) {
+    return this.http.get<SelectionDataItem[]>(
+      this.getResourceUrl(null, 'filter_counts'),
+      { params: { field, ...queryParamsFromFilterRules(rules) } }
     )
   }
 

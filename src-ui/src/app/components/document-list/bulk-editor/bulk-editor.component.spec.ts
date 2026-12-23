@@ -226,7 +226,10 @@ describe('BulkEditorComponent', () => {
 
   it('should apply selection data to tags menu', () => {
     jest.spyOn(permissionsService, 'currentUserCan').mockReturnValue(true)
+    const loadTags = jest.spyOn(tagService, 'listAll')
+    const loadCorrespondents = jest.spyOn(correspondentsService, 'listAll')
     fixture.detectChanges()
+    expect(loadTags).not.toHaveBeenCalled()
     expect(component.tagSelectionModel.getSelectedItems()).toHaveLength(0)
     jest
       .spyOn(documentListViewService, 'selected', 'get')
@@ -235,6 +238,8 @@ describe('BulkEditorComponent', () => {
       .spyOn(documentService, 'getSelectionData')
       .mockReturnValue(of(selectionData))
     component.openTagsDropdown()
+    expect(loadTags).toHaveBeenCalledTimes(1)
+    expect(loadCorrespondents).not.toHaveBeenCalled()
     expect(component.tagSelectionModel.selectionSize()).toEqual(1)
   })
 
@@ -404,13 +409,113 @@ describe('BulkEditorComponent', () => {
     jest
       .spyOn(documentListViewService, 'selectedCount', 'get')
       .mockReturnValue(3)
-    documentListViewService.selectionData = selectionData
+    jest
+      .spyOn(documentService, 'getFilterCounts')
+      .mockReturnValue(of(selectionData.selected_tags))
     const getSelectionDataSpy = jest.spyOn(documentService, 'getSelectionData')
 
     component.openTagsDropdown()
 
     expect(getSelectionDataSpy).not.toHaveBeenCalled()
     expect(component.tagSelectionModel.selectionSize()).toEqual(1)
+  })
+
+  it.each(['refresh', 'error'])(
+    'closes a pending bulk dropdown on %s and retries on reopen',
+    (reason) => {
+      jest.spyOn(permissionsService, 'currentUserCan').mockReturnValue(true)
+      jest
+        .spyOn(documentListViewService, 'allSelected', 'get')
+        .mockReturnValue(true)
+      const showError = jest.spyOn(toastService, 'showError')
+      fixture.detectChanges()
+      const menu: FilterableDropdownComponent = fixture.debugElement.query(
+        By.directive(FilterableDropdownComponent)
+      ).componentInstance
+      const url = `${environment.apiBaseUrl}documents/filter_counts/?field=tags`
+      menu.dropdown.open()
+      const pending = httpTestingController.expectOne(url)
+      expect(menu.dropdown.isOpen()).toBe(true)
+      if (reason === 'refresh') {
+        documentListViewService.reload()
+        expect(pending.cancelled).toBe(true)
+        httpTestingController
+          .expectOne((r) => r.url === `${environment.apiBaseUrl}documents/`)
+          .flush({ count: 3, results: [] })
+        expect(showError).not.toHaveBeenCalled()
+      } else {
+        pending.flush('failed', { status: 500, statusText: 'Error' })
+        expect(showError).toHaveBeenCalled()
+      }
+      expect(menu.dropdown.isOpen()).toBe(false)
+
+      menu.dropdown.open()
+      httpTestingController.expectOne(url).flush(selectionData.selected_tags)
+      fixture.detectChanges()
+      expect(menu.dropdown.isOpen()).toBe(true)
+      expect(menu.countsPending).toBe(false)
+    }
+  )
+
+  it.each([false, true])(
+    'rejects stale counts when IDs change without changing selection size (all: %s)',
+    (all) => {
+      jest.spyOn(permissionsService, 'currentUserCan').mockReturnValue(true)
+      jest
+        .spyOn(documentListViewService, 'allSelected', 'get')
+        .mockReturnValue(all)
+      jest
+        .spyOn(documentListViewService, 'selectedCount', 'get')
+        .mockReturnValue(3)
+      const ids = all
+        ? documentListViewService.excluded
+        : documentListViewService.selected
+      ids.add(1).add(2).add(3)
+      fixture.detectChanges()
+      const menu: FilterableDropdownComponent = fixture.debugElement.query(
+        By.directive(FilterableDropdownComponent)
+      ).componentInstance
+      menu.dropdown.open()
+      const pending = httpTestingController.expectOne(
+        `${environment.apiBaseUrl}documents/selection_data/`
+      )
+      ids.delete(1)
+      ids.add(4)
+      pending.flush(selectionData)
+      expect(menu.dropdown.isOpen()).toBe(false)
+      expect(component.tagDocumentCounts()).toBeUndefined()
+      expect(component.tagSelectionModel.selectionSize()).toBe(0)
+    }
+  )
+
+  it('discards full-query counts if a document was excluded while loading', () => {
+    jest
+      .spyOn(documentListViewService, 'allSelected', 'get')
+      .mockReturnValue(true)
+    component.openTagsDropdown()
+    const pending = httpTestingController.expectOne(
+      `${environment.apiBaseUrl}documents/filter_counts/?field=tags`
+    )
+    documentListViewService.excluded.add(4)
+    pending.flush(selectionData.selected_tags)
+    expect(component.tagDocumentCounts()).toBeUndefined()
+  })
+
+  it('discards pending counts when reopening with exclusions', () => {
+    jest
+      .spyOn(documentListViewService, 'allSelected', 'get')
+      .mockReturnValue(true)
+    component.openTagsDropdown()
+    const pending = httpTestingController.expectOne(
+      `${environment.apiBaseUrl}documents/filter_counts/?field=tags`
+    )
+    documentListViewService.excluded.add(4)
+    jest
+      .spyOn(documentService, 'getSelectionData')
+      .mockReturnValue(of(selectionData))
+    component.openTagsDropdown()
+    expect(pending.cancelled).toBe(true)
+    expect(component.tagDocumentCounts()).toEqual(selectionData.selected_tags)
   })
 
   it('should request selection data for tags when documents are excluded from an all-filtered selection', () => {
@@ -455,7 +560,9 @@ describe('BulkEditorComponent', () => {
     jest
       .spyOn(documentListViewService, 'allSelected', 'get')
       .mockReturnValue(true)
-    documentListViewService.selectionData = selectionData
+    jest
+      .spyOn(documentService, 'getFilterCounts')
+      .mockReturnValue(of(selectionData.selected_document_types))
     const getSelectionDataSpy = jest.spyOn(documentService, 'getSelectionData')
 
     component.openDocumentTypeDropdown()
@@ -472,7 +579,9 @@ describe('BulkEditorComponent', () => {
     jest
       .spyOn(documentListViewService, 'allSelected', 'get')
       .mockReturnValue(true)
-    documentListViewService.selectionData = selectionData
+    jest
+      .spyOn(documentService, 'getFilterCounts')
+      .mockReturnValue(of(selectionData.selected_correspondents))
     const getSelectionDataSpy = jest.spyOn(documentService, 'getSelectionData')
 
     component.openCorrespondentDropdown()
@@ -489,7 +598,9 @@ describe('BulkEditorComponent', () => {
     jest
       .spyOn(documentListViewService, 'allSelected', 'get')
       .mockReturnValue(true)
-    documentListViewService.selectionData = selectionData
+    jest
+      .spyOn(documentService, 'getFilterCounts')
+      .mockReturnValue(of(selectionData.selected_storage_paths))
     const getSelectionDataSpy = jest.spyOn(documentService, 'getSelectionData')
 
     component.openStoragePathDropdown()
@@ -506,7 +617,9 @@ describe('BulkEditorComponent', () => {
     jest
       .spyOn(documentListViewService, 'allSelected', 'get')
       .mockReturnValue(true)
-    documentListViewService.selectionData = selectionData
+    jest
+      .spyOn(documentService, 'getFilterCounts')
+      .mockReturnValue(of(selectionData.selected_custom_fields))
     const getSelectionDataSpy = jest.spyOn(documentService, 'getSelectionData')
 
     component.openCustomFieldsDropdown()
@@ -586,7 +699,7 @@ describe('BulkEditorComponent', () => {
       parameters: { add_tags: [101], remove_tags: [] },
     })
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -637,7 +750,7 @@ describe('BulkEditorComponent', () => {
       parameters: { add_tags: [101], remove_tags: [] },
     })
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
   })
 
@@ -666,7 +779,7 @@ describe('BulkEditorComponent', () => {
       .expectOne(`${environment.apiBaseUrl}documents/bulk_edit/`)
       .flush(true)
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -719,7 +832,7 @@ describe('BulkEditorComponent', () => {
     )
     expect(toast.mock.calls.at(-1)[0].actionName).toBeUndefined()
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -832,7 +945,7 @@ describe('BulkEditorComponent', () => {
       parameters: { correspondent: 101 },
     })
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -864,7 +977,7 @@ describe('BulkEditorComponent', () => {
       .expectOne(`${environment.apiBaseUrl}documents/bulk_edit/`)
       .flush(true)
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -931,7 +1044,7 @@ describe('BulkEditorComponent', () => {
       parameters: { document_type: 101 },
     })
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -963,7 +1076,7 @@ describe('BulkEditorComponent', () => {
       .expectOne(`${environment.apiBaseUrl}documents/bulk_edit/`)
       .flush(true)
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1030,7 +1143,7 @@ describe('BulkEditorComponent', () => {
       parameters: { storage_path: 101 },
     })
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1062,7 +1175,7 @@ describe('BulkEditorComponent', () => {
       .expectOne(`${environment.apiBaseUrl}documents/bulk_edit/`)
       .flush(true)
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1129,7 +1242,7 @@ describe('BulkEditorComponent', () => {
       parameters: { add_custom_fields: [101], remove_custom_fields: [102] },
     })
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1161,7 +1274,7 @@ describe('BulkEditorComponent', () => {
       .expectOne(`${environment.apiBaseUrl}documents/bulk_edit/`)
       .flush(true)
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1275,7 +1388,7 @@ describe('BulkEditorComponent', () => {
     })
     expect(trackSpy).toHaveBeenCalledWith('delete-1', 2, [3, 4])
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1294,7 +1407,7 @@ describe('BulkEditorComponent', () => {
     // ids aren't known when all matching documents are selected, so no undo
     expect(trackSpy).toHaveBeenLastCalledWith('delete-2', 2, null)
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
   })
 
@@ -1379,7 +1492,7 @@ describe('BulkEditorComponent', () => {
       from_webui: true,
     })
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1443,7 +1556,7 @@ describe('BulkEditorComponent', () => {
       `${environment.apiBaseUrl}ocr_templates/?page=1&page_size=100000`
     ) // template list
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1488,7 +1601,7 @@ describe('BulkEditorComponent', () => {
       from_webui: true,
     })
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1530,7 +1643,7 @@ describe('BulkEditorComponent', () => {
       from_webui: true,
     })
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1550,7 +1663,7 @@ describe('BulkEditorComponent', () => {
       from_webui: true,
     })
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1571,7 +1684,7 @@ describe('BulkEditorComponent', () => {
       from_webui: true,
     })
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     ) // list reload
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1618,7 +1731,7 @@ describe('BulkEditorComponent', () => {
 
     expect(mergeAsVersionsSpy).toHaveBeenCalledWith([3, 4], 4)
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.match(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -1833,7 +1946,7 @@ describe('BulkEditorComponent', () => {
       },
     })
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`
@@ -2140,7 +2253,7 @@ describe('BulkEditorComponent', () => {
     expect(toastServiceShowInfoSpy).not.toHaveBeenCalled()
     expect(listReloadSpy).not.toHaveBeenCalled()
     httpTestingController.expectNone(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&include_selection_data=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
     )
     httpTestingController.expectNone(
       `${environment.apiBaseUrl}documents/?page=1&page_size=100000&fields=id`

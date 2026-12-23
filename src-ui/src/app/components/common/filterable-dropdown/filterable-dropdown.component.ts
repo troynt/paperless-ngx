@@ -11,8 +11,10 @@ import {
   OnInit,
   Output,
   ViewChild,
+  afterRenderEffect,
   inject,
   signal,
+  untracked,
 } from '@angular/core'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import {
@@ -20,7 +22,7 @@ import {
   NgbDropdownModule,
   NgbModalRef,
 } from '@ng-bootstrap/ng-bootstrap'
-import { Subject, filter, first, merge, takeUntil } from 'rxjs'
+import { Observable, Subject, filter, first, merge, takeUntil } from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { NEGATIVE_NULL_FILTER_VALUE } from 'src/app/data/filter-rule-type'
 import { MatchingModel } from 'src/app/data/matching-model'
@@ -31,6 +33,7 @@ import { HotKeyService } from 'src/app/services/hot-key.service'
 import { pngxPopperOptions } from 'src/app/utils/popper-options'
 import { LoadingComponentWithPermissions } from '../../loading-component/loading.component'
 import { ClearableBadgeComponent } from '../clearable-badge/clearable-badge.component'
+import { DropdownOptions } from '../dropdown-options'
 import {
   ToggleableDropdownButtonComponent,
   ToggleableItemState,
@@ -69,7 +72,7 @@ export class FilterableDropdownSelectionModel {
   readonly temporaryLogicalOperator = signal(LogicalOperator.And)
   private readonly _intersection = signal(Intersection.Include)
   readonly temporaryIntersection = signal(Intersection.Include)
-  private readonly _documentCounts = signal<SelectionDataItem[]>([])
+  private readonly _documentCounts = signal(new Map<number, number>())
   private readonly _items = signal<MatchingModel[]>([])
   private readonly _selectionStates = signal(
     new Map<number, ToggleableItemState>()
@@ -92,10 +95,10 @@ export class FilterableDropdownSelectionModel {
   }
 
   public set documentCounts(counts: SelectionDataItem[]) {
-    this._documentCounts.set(counts)
-    if (this.editing) {
-      this._items.set(this.sortItems(this.items))
-    }
+    this._documentCounts.set(
+      new Map(counts.map((c) => [c.id, c.document_count]))
+    )
+    this._items.set(this.sortItems(this.items))
   }
 
   get items(): MatchingModel[] {
@@ -126,8 +129,19 @@ export class FilterableDropdownSelectionModel {
       : [nullItem, ...items]
   }
 
-  constructor(manyToOne: boolean = false) {
+  readonly options?: DropdownOptions<MatchingModel>
+
+  constructor(
+    manyToOne: boolean = false,
+    loadItems?: () => Observable<MatchingModel[]>
+  ) {
     this.manyToOne = manyToOne
+    if (loadItems) {
+      this.options = new DropdownOptions(
+        loadItems,
+        (items) => (this.items = items)
+      )
+    }
   }
 
   private sortItems(items: MatchingModel[]): MatchingModel[] {
@@ -162,13 +176,13 @@ export class FilterableDropdownSelectionModel {
       ) {
         return -1
       } else if (
-        this._documentCounts().length &&
+        this._documentCounts().size &&
         this.getDocumentCount(b.id) === 0 &&
         this.getDocumentCount(a.id) > this.getDocumentCount(b.id)
       ) {
         return -1
       } else if (
-        this._documentCounts().length &&
+        this._documentCounts().size &&
         this.getDocumentCount(a.id) === 0 &&
         this.getDocumentCount(a.id) < this.getDocumentCount(b.id)
       ) {
@@ -178,7 +192,7 @@ export class FilterableDropdownSelectionModel {
       }
     })
 
-    return this._documentCounts().length
+    return this._documentCounts().size
       ? this.promoteBranchesWithDocumentCounts(sorted)
       : sorted
   }
@@ -195,6 +209,17 @@ export class FilterableDropdownSelectionModel {
       (i) =>
         this.temporarySelectionStates.get(i.id) == ToggleableItemState.Excluded
     )
+  }
+
+  // Saved filters and document shortcuts can select IDs before labels arrive.
+  filterIds(state: ToggleableItemState): number[] {
+    return Array.from(this.temporarySelectionStates)
+      .filter(([id, value]) => id > 0 && value === state)
+      .map(([id]) => id)
+  }
+
+  get hasSelection() {
+    return this.temporarySelectionStates.size > 0
   }
 
   set(id: number, state: ToggleableItemState, fireEvent = true) {
@@ -420,11 +445,17 @@ export class FilterableDropdownSelectionModel {
   }
 
   selectionSize() {
-    return this.getSelectedItems().length
+    return Array.from(this.temporarySelectionStates.values()).filter(
+      (state) => state === ToggleableItemState.Selected
+    ).length
   }
 
   get totalCount() {
-    return this.getSelectedItems().length + this.getExcludedItems().length
+    return Array.from(this.temporarySelectionStates.values()).filter(
+      (state) =>
+        state === ToggleableItemState.Selected ||
+        state === ToggleableItemState.Excluded
+    ).length
   }
 
   clear(fireEvent = true) {
@@ -465,7 +496,7 @@ export class FilterableDropdownSelectionModel {
 
   isNoneSelected() {
     return (
-      (this.selectionSize() == 1 &&
+      (this.temporarySelectionStates.size == 1 &&
         this.get(null) == ToggleableItemState.Selected) ||
       (this.intersection == Intersection.Exclude &&
         this.get(NEGATIVE_NULL_FILTER_VALUE) == ToggleableItemState.Excluded)
@@ -473,7 +504,7 @@ export class FilterableDropdownSelectionModel {
   }
 
   getDocumentCount(id: number) {
-    return this._documentCounts().find((c) => c.id === id)?.document_count
+    return this._documentCounts().get(id)
   }
 
   private promoteBranchesWithDocumentCounts(
@@ -806,9 +837,16 @@ export class FilterableDropdownComponent
 
   @Input()
   set documentCounts(counts: SelectionDataItem[]) {
-    if (counts) {
-      this.selectionModel.documentCounts = counts
-    }
+    this.countsPending = counts == null
+    this.selectionModel.documentCounts = counts ?? []
+  }
+
+  countsPending = false
+  readonly loadingCounts = signal(false)
+
+  get waitingForOptions() {
+    const options = this.selectionModel.options
+    return options && options.state() !== 'ready'
   }
 
   @Input()
@@ -826,7 +864,10 @@ export class FilterableDropdownComponent
   apply = new EventEmitter<ChangedItems>()
 
   @Output()
-  opened = new EventEmitter()
+  opened = new EventEmitter<FilterableDropdownComponent>()
+
+  @Output()
+  hovered = new EventEmitter<FilterableDropdownComponent>()
 
   @Output()
   extraButton = new EventEmitter<ChangedItems>()
@@ -843,10 +884,12 @@ export class FilterableDropdownComponent
   }
 
   readonly modelIsDirty = signal(false)
+  private readonly menuOpen = signal(false)
 
   private keyboardIndex: number
 
   public get filteredItems(): MatchingModel[] {
+    if (this.waitingForOptions) return []
     return this.filterPipe
       .transform(this.items, this.filterText, 'name')
       .filter((item) => this.allowSelectNone || Boolean(item.id))
@@ -861,6 +904,12 @@ export class FilterableDropdownComponent
 
   constructor() {
     super()
+    afterRenderEffect(() => {
+      // The viewport is zero-height until the lazy options render.
+      if (this.menuOpen() && !this.waitingForOptions) {
+        untracked(() => this.buttonsViewport?.checkViewportSize())
+      }
+    })
     this.selectionModelChange.subscribe((updatedModel) => {
       this.modelIsDirty.set(updatedModel.isDirty())
     })
@@ -905,13 +954,13 @@ export class FilterableDropdownComponent
   }
 
   dropdownOpenChange(open: boolean): void {
+    this.menuOpen.set(open)
     if (open) {
       // Dont let a create modal close this
       if (this.creating()) return
 
       setTimeout(() => {
-        this.listFilterTextInput?.nativeElement.focus()
-        this.buttonsViewport?.checkViewportSize()
+        if (this.menuOpen()) this.listFilterTextInput?.nativeElement.focus()
       }, 0)
       if (this.editing) {
         this.selectionModel.reset()
@@ -933,6 +982,7 @@ export class FilterableDropdownComponent
   }
 
   listFilterEnter(): void {
+    if (this.waitingForOptions || (this.editing && this.countsPending)) return
     const filtered = this.filteredItems
     if (filtered.length == 1) {
       this.selectionModel.toggle(filtered[0].id)

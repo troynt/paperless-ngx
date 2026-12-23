@@ -11,7 +11,7 @@ import {
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { NgbDropdownModule } from '@ng-bootstrap/ng-bootstrap'
 import { NgSelectComponent } from '@ng-select/ng-select'
-import { first } from 'rxjs'
+import { map } from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { User } from 'src/app/data/user'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
@@ -24,6 +24,7 @@ import { UserService } from 'src/app/services/rest/user.service'
 import { SettingsService } from 'src/app/services/settings.service'
 import { ComponentWithPermissions } from '../../with-permissions/with-permissions.component'
 import { ClearableBadgeComponent } from '../clearable-badge/clearable-badge.component'
+import { DropdownOptions } from '../dropdown-options'
 
 export class PermissionsSelectionModel {
   readonly ownerFilter = signal(OwnerFilterType.NONE)
@@ -146,24 +147,20 @@ export class PermissionsFilterDropdownComponent extends ComponentWithPermissions
       : $localize`Shared by another user`
   }
 
-  constructor() {
-    const userService = inject(UserService)
+  private readonly userService = inject(UserService)
+  readonly userOptions = new DropdownOptions(
+    () => this.userService.listAll().pipe(map(({ results }) => results)),
+    (users) => this.users.set(users)
+  )
 
-    super()
-    const permissionsService = this.permissionsService
-
+  loadUsers() {
     if (
-      permissionsService.currentUserCan(
+      this.permissionsService.currentUserCan(
         PermissionAction.View,
         PermissionType.User
       )
     ) {
-      userService
-        .listAll()
-        .pipe(first())
-        .subscribe({
-          next: (result) => this.users.set(result.results),
-        })
+      this.userOptions.load()
     }
   }
 

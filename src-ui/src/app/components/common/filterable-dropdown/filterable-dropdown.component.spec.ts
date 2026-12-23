@@ -100,6 +100,17 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
     expect(component.getUpdatedDocumentCount(items[1].id)).toBeUndefined() // coverate of optional chaining
   })
 
+  it('hides stale counts and waits for the selection before keyboard editing', () => {
+    component.selectionModel.items = [items[0]]
+    component.documentCounts = [{ id: items[0].id, document_count: 12 }]
+    component.editing = true
+    component.documentCounts = undefined
+    expect(component.getUpdatedDocumentCount(items[0].id)).toBeUndefined()
+    const toggle = jest.spyOn(component.selectionModel, 'toggle')
+    component.listFilterEnter()
+    expect(toggle).not.toHaveBeenCalled()
+  })
+
   it('should emit change when items selected', () => {
     component.selectionModel.items = items
     component.selectionModel = selectionModel
@@ -792,11 +803,12 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
     ])
   })
 
-  it('does not resort items by default when document counts are set', () => {
+  it('promotes matching filters without committing temporary selections', () => {
     const first: Tag = { id: 57, name: 'First' }
     const second: Tag = { id: 58, name: 'Second' }
 
     selectionModel.items = [first, second]
+    selectionModel.toggle(first.id)
     selectionModel.documentCounts = [
       { id: second.id, document_count: 10 },
       { id: first.id, document_count: 0 },
@@ -804,9 +816,23 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
 
     expect(selectionModel.items.map((item) => item?.id ?? null)).toEqual([
       null,
-      first.id,
       second.id,
+      first.id,
     ])
+    expect(selectionModel.diff().itemsToAdd).toEqual([first])
+  })
+
+  it('moves a matching tag and its children together when counts arrive', () => {
+    const first: Tag = { id: 1, name: 'First', orderIndex: 0 }
+    const root: Tag = { id: 2, name: 'Root', orderIndex: 1 }
+    const child: Tag = { id: 3, name: 'Child', orderIndex: 2, parent: root.id }
+    selectionModel.items = [first, root, child]
+    selectionModel.documentCounts = [
+      { id: first.id, document_count: 0 },
+      { id: root.id, document_count: 2 },
+      { id: child.id, document_count: 1 },
+    ]
+    expect(selectionModel.items).toEqual([nullItem, root, child, first])
   })
 
   it('uses fallback document counts when selection data is missing', () => {
@@ -993,6 +1019,27 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
     filterInput.dispatchEvent(new Event('input'))
     fixture.detectChanges()
     expect(fixture.nativeElement.textContent).toContain('Create "FooBar"')
+  })
+
+  it('waits for the bulk selection before allowing creation by click or Enter', () => {
+    component.editing = true
+    component.createRef = jest.fn(createModalRef)
+    component.filterText = 'New tag'
+    component.documentCounts = undefined
+    fixture.detectChanges()
+    const create: HTMLButtonElement = fixture.nativeElement.querySelector(
+      'button.list-group-item'
+    )
+    expect(create.disabled).toBe(true)
+    create.click()
+    component.listFilterEnter()
+    expect(component.createRef).not.toHaveBeenCalled()
+
+    component.documentCounts = []
+    fixture.detectChanges()
+    expect(create.disabled).toBe(false)
+    create.click()
+    expect(component.createRef).toHaveBeenCalledWith('New tag')
   })
 
   it('should exclude item and trigger change event', () => {

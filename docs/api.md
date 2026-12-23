@@ -297,6 +297,24 @@ tags are included, and only documents visible to the requester are counted.
 Include child IDs explicitly if you need their counts. Without filters the
 endpoint returns counts for all visible tags.
 
+## Document filter counts
+
+`GET /api/documents/filter_counts/?field=tags&query=invoice` returns counts
+for one dropdown across the entire filtered document list, not just the current
+page. Use the same filters and search parameters as `GET /api/documents/`.
+The required `field` is one of `tags`, `correspondents`, `document_types`,
+`storage_paths` or `custom_fields`. You need view permission for both documents
+and the requested metadata type.
+
+The response is an unpaginated array such as
+`[{"id": 12, "document_count": 5}, {"id": 34, "document_count": 0}]`.
+Only visible items are included. Each matching document counts once per item.
+
+**Breaking change:** Document lists and searches now ignore
+`include_selection_data` and no longer return `selection_data`. Request each
+field's counts separately as shown above. `POST /api/documents/selection_data/`
+is still available for bulk selections.
+
 ## Bulk Editing
 
 The API supports various bulk-editing operations which are executed asynchronously.

@@ -82,6 +82,18 @@ the list will allow you to perform the various bulk edit operations. The
 document list also includes a search bar that allows you to search for documents
 by title, ASN, and use advanced search syntax.
 
+The filter bar appears immediately. Hovering over a filter starts loading
+its options and any document counts without opening the menu. If you open
+it directly, loading starts then. A spinner shows while you wait.
+In an empty custom field filter,
+the first selector gets focus when the options are ready, unless you close
+the menu. Active saved filters also load their labels.
+Tag, correspondent, document type and storage path counts
+reflect all documents matching your current search and filters.
+Changing pages or sorting the list reuses those counts unless the number
+of matching documents changes. If you change a filter while its menu is
+open, the counts and item order update in place.
+
 ### Document Detail
 
 The document detail page shows all the information about a single document.

@@ -127,8 +127,8 @@ class TantivyRelevanceList:
     """
     DRF-compatible list wrapper for Tantivy search results.
 
-    Holds a lightweight ordered list of IDs (for pagination count and
-    ``selection_data``) together with a small page of rich ``SearchHit``
+    Holds a lightweight ordered list of IDs for pagination together
+    with a small page of rich ``SearchHit``
     dicts (for serialization).  DRF's ``PageNumberPagination`` calls
     ``__len__`` to compute the total page count and ``__getitem__`` to
     slice the displayed page.
@@ -985,7 +985,7 @@ class TantivyBackend:
         Return document IDs matching a query — no highlights or scores.
 
         This is the lightweight companion to search(). Use it when you need the
-        full set of matching IDs (e.g. for ``selection_data``) but don't need
+        full set of matching IDs (e.g. for filter counts) but don't need
         scores, ranks, or highlights.
 
         Args:
