@@ -309,8 +309,11 @@ and the requested metadata type.
 The response is an unpaginated array such as
 `[{"id": 12, "document_count": 5}, {"id": 34, "document_count": 0}]`.
 Only visible items are included. Each matching document counts once per item.
-Clients can still request all counts with `include_selection_data=true` on
-the document list.
+
+**Breaking change:** Document lists and searches now ignore
+`include_selection_data` and no longer return `selection_data`. Request each
+field's counts separately as shown above. `POST /api/documents/selection_data/`
+is still available for bulk selections.
 
 ## Bulk Editing
 

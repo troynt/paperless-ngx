@@ -14,7 +14,6 @@ from datetime import timedelta
 from http import HTTPStatus
 from inspect import signature
 from itertools import batched
-from itertools import islice
 from pathlib import Path
 from time import mktime
 from time import sleep
@@ -1140,9 +1139,6 @@ class DocumentViewSet(
         "custom_field_",
     )
 
-    # Bound the IN clauses used for search results and through-table lookups.
-    selection_data_batch_size = 10_000
-
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         # Only ASCII digits can be a document id, reject anything else here, before
@@ -1150,79 +1146,6 @@ class DocumentViewSet(
         pk = kwargs.get("pk")
         if pk is not None and not (pk.isascii() and pk.isdigit()):
             raise Http404
-
-    def _get_selection_data_for_queryset(
-        self,
-        queryset: QuerySet[Document],
-        *,
-        search_ids: list[int] | None = None,
-    ) -> dict[str, list[dict[str, int]]]:
-        # Keep permission and filter predicates at document granularity.
-        # Reusing the filtered queryset as a subquery for each count is slow.
-        rows = (
-            queryset.order_by()
-            .prefetch_related(None)
-            .values_list(
-                "pk",
-                "correspondent_id",
-                "document_type_id",
-                "storage_path_id",
-            )
-        )
-        batch_size = self.selection_data_batch_size
-
-        def document_rows():
-            if search_ids is None:
-                yield from rows.iterator()
-            else:
-                for start in range(0, len(search_ids), batch_size):
-                    yield from rows.filter(
-                        pk__in=search_ids[start : start + batch_size],
-                    ).iterator()
-
-        correspondents: Counter[int | None] = Counter()
-        document_types: Counter[int | None] = Counter()
-        storage_paths: Counter[int | None] = Counter()
-        document_ids: set[int] = set()
-        for pk, correspondent, document_type, storage_path in document_rows():
-            # Filters that join multi-valued relations can repeat a document.
-            if pk in document_ids:
-                continue
-            document_ids.add(pk)
-            correspondents[correspondent] += 1
-            document_types[document_type] += 1
-            storage_paths[storage_path] += 1
-
-        tags: Counter[int | None] = Counter()
-        custom_fields: Counter[int | None] = Counter()
-        ids = iter(document_ids)
-        while batch := list(islice(ids, batch_size)):
-            for model, field, counts in (
-                (Document.tags.through, "tag_id", tags),
-                (CustomFieldInstance, "field_id", custom_fields),
-            ):
-                counts.update(
-                    dict(
-                        model.objects.filter(document_id__in=batch)
-                        .order_by()
-                        .values_list(field)
-                        .annotate(document_count=Count("document_id")),
-                    ),
-                )
-
-        def selection(model: type[Model], counts: Counter[int | None]):
-            return [
-                {"id": pk, "document_count": counts[pk]}
-                for pk in model._default_manager.values_list("pk", flat=True)
-            ]
-
-        return {
-            "selected_correspondents": selection(Correspondent, correspondents),
-            "selected_tags": selection(Tag, tags),
-            "selected_document_types": selection(DocumentType, document_types),
-            "selected_storage_paths": selection(StoragePath, storage_paths),
-            "selected_custom_fields": selection(CustomField, custom_fields),
-        }
 
     @classmethod
     def _content_filter_params(cls) -> tuple[str, ...]:
@@ -1435,25 +1358,6 @@ class DocumentViewSet(
             # The initial revision may already have drained before workflows
             # changed the root, even if a later signal receiver failed.
             queue_index_updates([root_id])
-
-    def list(self, request, *args, **kwargs):
-        if not get_boolean(
-            str(request.query_params.get("include_selection_data", "false")),
-        ):
-            return super().list(request, *args, **kwargs)
-
-        queryset = self.filter_queryset(self.get_queryset())
-        selection_data = self._get_selection_data_for_queryset(queryset)
-
-        page = self.paginate_queryset(queryset)
-        if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            response = self.get_paginated_response(serializer.data)
-            response.data["selection_data"] = selection_data
-            return response
-
-        serializer = self.get_serializer(queryset, many=True)
-        return Response({"results": serializer.data, "selection_data": selection_data})
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -2732,6 +2636,7 @@ class ChatStreamingView(GenericAPIView[Any]):
     ),
 )
 class UnifiedSearchViewSet(DocumentViewSet):
+    filter_count_batch_size = 10_000
     count_fields = {
         "tags": (Tag, "tag_id"),
         "correspondents": (Correspondent, "correspondent_id"),
@@ -2775,31 +2680,24 @@ class UnifiedSearchViewSet(DocumentViewSet):
         )
 
         def counts_for(matches):
-            # Keep the filter joins separate: a document matching tag A must
-            # still contribute to its other tags, and only once per tag.
+            # Resolve matches per document before grouping by metadata.
+            # Otherwise shared_by__id applies its HAVING clause to whole groups.
+            ids = matches.values("pk")
             if model is Tag:
-                rows = Document.tags.through.objects.filter(
-                    document_id__in=matches.values("pk"),
-                )
+                rows = Document.tags.through.objects.filter(document_id__in=ids)
             elif model is CustomField:
-                rows = CustomFieldInstance.objects.filter(
-                    document_id__in=matches.values("pk"),
-                )
+                rows = CustomFieldInstance.objects.filter(document_id__in=ids)
             else:
-                rows = matches
+                rows = Document.objects.filter(pk__in=ids)
             return dict(
-                rows.order_by()
-                .values_list(column)
-                .annotate(
-                    count=Count("pk", distinct=True),
-                ),
+                rows.order_by().values_list(column).annotate(count=Count("pk")),
             )
 
         if search_ids is None:
             counts = counts_for(documents)
         else:
             counts = Counter()
-            for batch in batched(search_ids, self.selection_data_batch_size):
+            for batch in batched(search_ids, self.filter_count_batch_size):
                 counts.update(counts_for(documents.filter(pk__in=batch)))
         return Response(
             [
@@ -3003,15 +2901,6 @@ class UnifiedSearchViewSet(DocumentViewSet):
                 serializer = self.get_serializer(page, many=True)
                 response = self.get_paginated_response(serializer.data)
                 response.data["corrected_query"] = None
-                if get_boolean(
-                    str(request.query_params.get("include_selection_data", "false")),
-                ):
-                    response.data["selection_data"] = (
-                        self._get_selection_data_for_queryset(
-                            filtered_qs,
-                            search_ids=result.ordered_ids,
-                        )
-                    )
                 return response
 
             serializer = self.get_serializer(result.hits, many=True)

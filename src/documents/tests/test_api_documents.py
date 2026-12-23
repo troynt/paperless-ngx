@@ -53,7 +53,6 @@ from documents.search import get_backend
 from documents.search.queue import drain_pending_updates
 from documents.signals.handlers import run_workflows
 from documents.tests.utils import ConsumeTaskMixin
-from documents.views import DocumentViewSet
 from paperless_testing.dirs import DirectoriesMixin
 from paperless_testing.factories import DocumentFactory
 from paperless_testing.factories import TagFactory
@@ -1710,55 +1709,12 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
                     expected,
                 )
 
-    def test_list_with_include_selection_data(self) -> None:
-        correspondent = Correspondent.objects.create(name="c1")
-        doc_type = DocumentType.objects.create(name="dt1")
-        storage_path = StoragePath.objects.create(name="sp1")
-        tag = Tag.objects.create(name="tag")
-
-        matching_doc = Document.objects.create(
-            checksum="A",
-            correspondent=correspondent,
-            document_type=doc_type,
-            storage_path=storage_path,
-        )
-        matching_doc.tags.add(tag)
-
-        non_matching_doc = Document.objects.create(checksum="B")
-        non_matching_doc.tags.add(Tag.objects.create(name="other"))
-
-        response = self.client.get(
-            f"/api/documents/?tags__id__in={tag.id}&include_selection_data=true",
-        )
-
+    def test_list_ignores_removed_selection_data_flag(self) -> None:
+        doc = DocumentFactory()
+        response = self.client.get("/api/documents/?include_selection_data=true")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn("selection_data", response.data)
-
-        selected_correspondent = next(
-            item
-            for item in response.data["selection_data"]["selected_correspondents"]
-            if item["id"] == correspondent.id
-        )
-        selected_tag = next(
-            item
-            for item in response.data["selection_data"]["selected_tags"]
-            if item["id"] == tag.id
-        )
-        selected_type = next(
-            item
-            for item in response.data["selection_data"]["selected_document_types"]
-            if item["id"] == doc_type.id
-        )
-        selected_storage_path = next(
-            item
-            for item in response.data["selection_data"]["selected_storage_paths"]
-            if item["id"] == storage_path.id
-        )
-
-        self.assertEqual(selected_correspondent["document_count"], 1)
-        self.assertEqual(selected_tag["document_count"], 1)
-        self.assertEqual(selected_type["document_count"], 1)
-        self.assertEqual(selected_storage_path["document_count"], 1)
+        self.assertEqual(response.data["results"][0]["id"], doc.pk)
+        self.assertNotIn("selection_data", response.data)
 
     def test_filter_counts(self) -> None:
         tag = Tag.objects.create(name="match")
@@ -1817,13 +1773,13 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
             403,
         )
 
-    def test_selection_data_document_counts_per_tag(self) -> None:
+    def test_filter_counts_by_document_id(self) -> None:
         """
         GIVEN:
             - Multiple tags with different numbers of matching documents
               within the filtered set, including one with no matches
         WHEN:
-            - Requesting the document list with include_selection_data=true
+            - Requesting counts for a subset of documents
         THEN:
             - Each tag's document_count reflects only documents in the
               filtered set, not the instance-wide count
@@ -1852,40 +1808,31 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
         excluded = Document.objects.create(checksum="4")
         excluded.tags.add(tag_a, tag_b, tag_unused)
 
-        response = self.client.get(
-            f"/api/documents/?id__in={doc1.id},{doc2.id},{doc3.id}"
-            "&include_selection_data=true",
-        )
+        for field, expected in (
+            ("tags", {tag_a.pk: 2, tag_b.pk: 2, tag_unused.pk: 0}),
+            ("custom_fields", {custom_field.pk: 1}),
+        ):
+            with self.subTest(field=field):
+                response = self.client.get(
+                    "/api/documents/filter_counts/",
+                    {"field": field, "id__in": f"{doc1.id},{doc2.id},{doc3.id}"},
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(
+                    {item["id"]: item["document_count"] for item in response.data},
+                    expected,
+                )
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        selection_data = response.data["selection_data"]
-
-        counts_by_tag = {
-            item["id"]: item["document_count"]
-            for item in selection_data["selected_tags"]
-        }
-        self.assertEqual(counts_by_tag[tag_a.id], 2)
-        self.assertEqual(counts_by_tag[tag_b.id], 2)
-        self.assertEqual(counts_by_tag[tag_unused.id], 0)
-
-        counts_by_field = {
-            item["id"]: item["document_count"]
-            for item in selection_data["selected_custom_fields"]
-        }
-        self.assertEqual(counts_by_field[custom_field.id], 1)
-
-    def test_selection_data_counts_with_shared_by_filter(self) -> None:
+    def test_filter_counts_with_shared_by_filter(self) -> None:
         """
         GIVEN:
             - Several documents owned by one user with the same correspondent
               and document type, only one of which is shared
         WHEN:
-            - Requesting the document list filtered by shared_by__id with
-              include_selection_data=true
+            - Requesting counts filtered by shared_by__id
         THEN:
             - Counts reflect only the shared document, not every document the
-              owner has with that correspondent or document type, regardless of
-              the batch size
+              owner has with that correspondent or document type
         """
         owner = User.objects.create_user(username="owner")
         other = User.objects.create_user(username="other")
@@ -1905,43 +1852,28 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
             doc.tags.add(tag)
         grant_object(other, docs[0], "view_document")
 
-        for batch_size in (10_000, 1):
-            with (
-                self.subTest(batch_size=batch_size),
-                mock.patch.object(
-                    DocumentViewSet,
-                    "selection_data_batch_size",
-                    batch_size,
-                ),
-            ):
+        for field, obj in (
+            ("correspondents", correspondent),
+            ("document_types", doc_type),
+            ("tags", tag),
+        ):
+            with self.subTest(field=field):
                 response = self.client.get(
-                    f"/api/documents/?shared_by__id={owner.id}"
-                    "&include_selection_data=true",
+                    "/api/documents/filter_counts/",
+                    {"field": field, "shared_by__id": owner.pk},
                 )
-
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
-                self.assertEqual(response.data["count"], 1)
-                selection_data = response.data["selection_data"]
-                for key, obj in (
-                    ("selected_correspondents", correspondent),
-                    ("selected_document_types", doc_type),
-                    ("selected_tags", tag),
-                ):
-                    counts = {
-                        item["id"]: item["document_count"]
-                        for item in selection_data[key]
-                    }
-                    self.assertEqual(counts[obj.id], 1, key)
+                self.assertEqual(response.data, [{"id": obj.pk, "document_count": 1}])
 
-    def test_selection_data_counts_documents_once_when_filter_joins(self) -> None:
+    def test_filter_counts_documents_once_when_filter_joins(self) -> None:
         """
         GIVEN:
             - A document matching a multi-valued filter through two tags
         WHEN:
-            - Requesting the document list with include_selection_data=true
+            - Requesting correspondent counts filtered by both tags
         THEN:
             - The document is counted once per correspondent, not once per
-              matching tag, regardless of the batch size
+              matching tag
         """
         correspondent = Correspondent.objects.create(name="c1")
         tag_a = Tag.objects.create(name="a")
@@ -1951,28 +1883,12 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
         only_a = Document.objects.create(checksum="2", correspondent=correspondent)
         only_a.tags.add(tag_a)
 
-        for batch_size in (10_000, 1):
-            with (
-                self.subTest(batch_size=batch_size),
-                mock.patch.object(
-                    DocumentViewSet,
-                    "selection_data_batch_size",
-                    batch_size,
-                ),
-            ):
-                response = self.client.get(
-                    f"/api/documents/?tags__id__in={tag_a.id},{tag_b.id}"
-                    "&include_selection_data=true",
-                )
-
-                self.assertEqual(response.status_code, status.HTTP_200_OK)
-                counts = {
-                    item["id"]: item["document_count"]
-                    for item in response.data["selection_data"][
-                        "selected_correspondents"
-                    ]
-                }
-                self.assertEqual(counts[correspondent.id], 2)
+        response = self.client.get(
+            "/api/documents/filter_counts/",
+            {"field": "correspondents", "tags__id__in": f"{tag_a.id},{tag_b.id}"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [{"id": correspondent.pk, "document_count": 2}])
 
     def test_statistics(self) -> None:
         doc1 = Document.objects.create(
