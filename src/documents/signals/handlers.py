@@ -76,6 +76,7 @@ if TYPE_CHECKING:
     from documents.classifier import DocumentClassifier
     from documents.data_models import ConsumableDocument
     from documents.data_models import DocumentMetadataOverrides
+    from documents.workflows.actions import ActionDispatcher
 
 logger = logging.getLogger("paperless.handlers")
 DRF_DATETIME_FIELD = serializers.DateTimeField()
@@ -661,6 +662,7 @@ def run_workflows(
     *,
     skip_matching: bool = False,
     raise_on_dispatch_error: bool = False,
+    dispatch: ActionDispatcher | None = None,
 ) -> tuple[DocumentMetadataOverrides, str] | bool | None:
     """
     Execute workflows matching a document for the given trigger. When `overrides` is provided
@@ -773,6 +775,7 @@ def run_workflows(
                         logging_group,
                         original_file,
                         raise_on_error=raise_on_dispatch_error,
+                        dispatch=dispatch,
                     )
                 elif action.type == WorkflowAction.WorkflowActionType.PASSWORD_REMOVAL:
                     execute_password_removal_action(
@@ -814,10 +817,16 @@ def run_workflows(
 
                         # kwargs so the PaperlessTask record can note the
                         # document, see _extract_input_data
-                        apply_ai_suggestions.delay_on_commit(
-                            action_id=action.pk,
-                            document_id=document.pk,
-                        )
+                        if dispatch is not None and isinstance(document, Document):
+                            dispatch(
+                                apply_ai_suggestions,
+                                {"action_id": action.pk, "document_id": document.pk},
+                            )
+                        else:
+                            apply_ai_suggestions.delay_on_commit(
+                                action_id=action.pk,
+                                document_id=document.pk,
+                            )
 
             if not use_overrides:
                 # limit title to 128 characters

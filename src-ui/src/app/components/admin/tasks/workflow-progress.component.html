@@ -20,6 +20,9 @@
   <div class="d-flex flex-wrap align-items-baseline column-gap-3 row-gap-1">
     <span i18n>Applied: {{ p.applied | number }}</span>
     <span i18n>Skipped: {{ p.skipped | number }}</span>
+    @if (p.waiting) {
+      <span i18n>Waiting for actions: {{ p.waiting | number }}</span>
+    }
     <span [class.text-danger]="p.failed > 0" i18n>Failed: {{ p.failed | number }}</span>
     @if (p.retry_pending) {
       <span i18n>Awaiting retry: {{ p.retry_pending | number }}</span>

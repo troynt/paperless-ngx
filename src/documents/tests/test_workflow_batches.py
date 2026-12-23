@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from typing import Any
 
 import pytest
+from celery import states
+from celery.signals import task_failure
+from celery.signals import task_postrun
+from celery.signals import task_revoked
 from django.test import override_settings
 from django.utils import timezone
 
@@ -16,6 +21,7 @@ from documents.models import WorkflowAction
 from documents.models import WorkflowActionEmail
 from documents.models import WorkflowActionWebhook
 from documents.models import WorkflowBatch
+from documents.models import WorkflowBatchAction
 from documents.models import WorkflowRun
 from documents.models import WorkflowTrigger
 from paperless_testing.factories import DocumentFactory
@@ -205,6 +211,167 @@ def test_dispatch_error_is_retryable(
     batches.process_batch(task.pk, task.workflowbatch_set.get().pk)
     assert task.workflowfailure_set.get().document_id == ids[0]
     assert WorkflowRun.objects.get(workflow=workflow).document_id == ids[1]
+
+
+def test_progress_waits_for_every_action_and_retry(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    dispatch: Mock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    mocker.patch.object(batches, "BATCH_SIZE", 2)
+    workflow.actions.set(
+        [
+            WorkflowAction.objects.create(
+                type=WorkflowAction.WorkflowActionType.APPLY_AI_SUGGESTIONS,
+            ),
+            WorkflowAction.objects.create(
+                type=WorkflowAction.WorkflowActionType.WEBHOOK,
+                webhook=WorkflowActionWebhook.objects.create(url="https://example.com"),
+            ),
+        ],
+    )
+    ai = mocker.patch("documents.tasks.apply_ai_suggestions.apply_async")
+    webhook = mocker.patch("documents.workflows.actions.send_webhook.apply_async")
+    ids = [doc.pk for doc in DocumentFactory.create_batch(3)]
+    task = queue(admin_client, workflow, ids)
+    first, second = task.workflowbatch_set.order_by("pk")
+    batches.process_batch(task.pk, first.pk)
+    task.refresh_from_db()
+    assert task.result_data
+    assert task.result_data["progress"]["processed"] == 0
+    assert task.result_data["progress"]["waiting"] == 2
+    assert task.status == "started"
+    assert task.date_done is None
+    ai1, ai2 = [call.kwargs["task_id"] for call in ai.call_args_list]
+    hook1, hook2 = [call.kwargs["task_id"] for call in webhook.call_args_list]
+    with django_capture_on_commit_callbacks(execute=True):
+        task_postrun.send(sender=None, task_id=ai1, state=states.RETRY)
+        task_postrun.send(sender=None, task_id=hook1, state=states.SUCCESS)
+        task_failure.send(sender=None, task_id=ai2, exception=ValueError("failed"))
+        task_postrun.send(sender=None, task_id=ai2, state=states.FAILURE)
+        task_postrun.send(sender=None, task_id=hook2, state=states.SUCCESS)
+        task.refresh_from_db()
+        assert task.result_data["progress"]["processed"] == 1
+        assert task.result_data["progress"]["waiting"] == 1
+        assert task.workflowfailure_set.get().document_id == ids[1]
+        dispatch.assert_not_called()
+        task_postrun.send(sender=None, task_id=ai1, state=states.SUCCESS)
+        task_postrun.send(sender=None, task_id=ai1, state=states.SUCCESS)
+    dispatch.assert_called_once_with(task.pk, second.pk)
+    batches.process_batch(task.pk, second.pk)
+    task_postrun.send(
+        sender=None,
+        task_id=ai.call_args.kwargs["task_id"],
+        state=states.SUCCESS,
+    )
+    task.refresh_from_db()
+    assert task.result_data["progress"]["processed"] == 2
+    assert task.date_done is None
+    task_revoked.send(
+        sender=None,
+        request=SimpleNamespace(id=webhook.call_args.kwargs["task_id"]),
+    )
+    task.refresh_from_db()
+    progress = task.result_data["progress"]
+    assert progress["state"] == "completed_with_errors"
+    assert (
+        progress["processed"],
+        progress["applied"],
+        progress["failed"],
+        progress["waiting"],
+    ) == (3, 1, 2, 0)
+    assert not WorkflowBatchAction.objects.exists()
+
+
+def test_action_finishing_before_checkpoint_and_missed_signal_recovery(
+    admin_client: APIClient,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    dispatch: Mock,
+) -> None:
+    workflow.actions.set(
+        [
+            WorkflowAction.objects.create(
+                type=WorkflowAction.WorkflowActionType.APPLY_AI_SUGGESTIONS,
+            ),
+        ],
+    )
+    ids = [doc.pk for doc in DocumentFactory.create_batch(2)]
+    task = queue(admin_client, workflow, ids)
+
+    def publish(*, task_id: str, kwargs: dict[str, int]) -> None:
+        if kwargs["document_id"] == ids[0]:
+            task_postrun.send(sender=None, task_id=task_id, state=states.SUCCESS)
+
+    mocker.patch(
+        "documents.tasks.apply_ai_suggestions.apply_async",
+        side_effect=publish,
+    )
+    batch = task.workflowbatch_set.get()
+    batches.process_batch(task.pk, batch.pk)
+    task.refresh_from_db()
+    assert task.result_data
+    assert task.result_data["progress"]["processed"] == 1
+    result = mocker.patch.object(batches, "AsyncResult").return_value
+    for state in (states.RETRY, states.SUCCESS):
+        result.state = state
+        task.workflowbatch_set.update(recover_at=timezone.now())
+        batches.recover_workflows()
+        task.refresh_from_db()
+        if state == states.RETRY:
+            assert task.result_data["progress"]["processed"] == 1
+            assert not task.is_complete
+    assert task.status == "success"
+    assert task.result_data["progress"]["processed"] == 2
+    dispatch.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["resume", "cancel"])
+def test_waiting_batch_does_not_redispatch_on_control(
+    admin_client: APIClient,
+    admin_user: User,
+    workflow: Workflow,
+    mocker: MockerFixture,
+    dispatch: Mock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    command: str,
+) -> None:
+    workflow.actions.set(
+        [
+            WorkflowAction.objects.create(
+                type=WorkflowAction.WorkflowActionType.APPLY_AI_SUGGESTIONS,
+            ),
+        ],
+    )
+    ai = mocker.patch("documents.tasks.apply_ai_suggestions.apply_async")
+    task = queue(
+        admin_client,
+        workflow,
+        [doc.pk for doc in DocumentFactory.create_batch(2)],
+    )
+    batch = task.workflowbatch_set.get()
+    batches.process_batch(task.pk, batch.pk)
+    first, second = [call.kwargs["task_id"] for call in ai.call_args_list]
+    with django_capture_on_commit_callbacks(execute=True):
+        batches.control(task.pk, admin_user, "pause")
+        task_postrun.send(sender=None, task_id=first, state=states.SUCCESS)
+        task.refresh_from_db()
+        assert task.result_data
+        assert task.result_data["progress"]["state"] == "paused"
+        assert task.result_data["progress"]["processed"] == 1
+        batches.control(task.pk, admin_user, command)
+        batches.process_batch(task.pk, batch.pk)
+        task_postrun.send(sender=None, task_id=second, state=states.SUCCESS)
+    task.refresh_from_db()
+    assert task.status == ("success" if command == "resume" else "revoked")
+    assert task.result_data["progress"]["processed"] == (
+        2 if command == "resume" else 1
+    )
+    assert not WorkflowBatchAction.objects.exists()
+    assert ai.call_count == 2
+    dispatch.assert_not_called()
 
 
 def test_pause_resume_and_cancel(

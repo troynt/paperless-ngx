@@ -18,7 +18,13 @@ from typing import Any
 
 from asgiref.sync import async_to_sync
 from auditlog.context import set_actor  # type: ignore[import-untyped]
+from celery import Task
 from celery import shared_task
+from celery import states
+from celery.result import AsyncResult
+from celery.signals import task_failure
+from celery.signals import task_postrun
+from celery.signals import task_revoked
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -33,6 +39,7 @@ from documents.models import Document
 from documents.models import PaperlessTask
 from documents.models import Workflow
 from documents.models import WorkflowBatch
+from documents.models import WorkflowBatchAction
 from documents.models import WorkflowFailure
 from documents.models import WorkflowTrigger
 from documents.permissions import has_document_operation_permissions
@@ -50,6 +57,7 @@ CONTROLS = {
     "retry": {"completed_with_errors"},
 }
 MANUAL = WorkflowTrigger.WorkflowTriggerType.MANUAL
+ACTION_PREFIX = "workflow-action-"
 
 
 def _result(task: PaperlessTask) -> dict[str, Any]:
@@ -152,6 +160,7 @@ def enqueue(
                 "updated_at": timezone.now().isoformat(),
                 "elapsed_seconds": 0,
                 "processed": 0,
+                "waiting": 0,
                 "applied": 0,
                 "skipped": 0,
                 "failed": 0,
@@ -182,17 +191,19 @@ def control(task_id: int, user: User, action: object) -> None:
     batch = task.workflowbatch_set.select_for_update().earliest("pk")
     if action == "cancel":
         task.workflowbatch_set.filter(in_flight=False).delete()
+        progress["waiting"] = 0
         _save(task, "cancelled")
     elif action == "pause":
         if not batch.in_flight:
             batch.claim = None
-            batch.recover_at = None
+            batch.recover_at = _recheck_at() if progress.get("waiting") else None
             batch.save(update_fields=["claim", "recover_at"])
         _save(task, "paused")
     else:
         task.acknowledged = False
-        _save(task, "running" if batch.claim else "queued")
-        if not batch.claim:
+        waiting = batch.position == len(batch.document_ids)
+        _save(task, "running" if batch.claim or waiting else "queued")
+        if not batch.claim and not waiting:
             _schedule(batch)
 
 
@@ -205,7 +216,12 @@ def _claim(
     if not task or _result(task)["progress"]["state"] not in ACTIVE:
         return None
     batch = task.workflowbatch_set.order_by("pk").first()
-    if not batch or batch.pk != batch_id or batch.claim:
+    if (
+        not batch
+        or batch.pk != batch_id
+        or batch.claim
+        or batch.position == len(batch.document_ids)
+    ):
         return None
     user = task.owner
     workflow = Workflow.objects.filter(
@@ -255,7 +271,29 @@ def _begin_document(batch: WorkflowBatch) -> bool:
     )
 
 
+def _dispatch(
+    batch: WorkflowBatch,
+    child: Task[..., Any],
+    kwargs: dict[str, Any],
+) -> None:
+    # A fast child can finish before apply_async returns. Reserve its ID before
+    # publication, and let the document checkpoint close the set of children.
+    action = WorkflowBatchAction.objects.create(
+        batch=batch,
+        position=batch.position,
+        task_id=f"{ACTION_PREFIX}{uuid.uuid4()}",
+    )
+    published = False
+    try:
+        child.apply_async(kwargs=kwargs, task_id=action.task_id)
+        published = True
+    finally:
+        if not published:
+            action.delete()
+
+
 def _apply(
+    batch: WorkflowBatch,
     document_id: int,
     workflow: Workflow,
     *,
@@ -271,6 +309,7 @@ def _apply(
             workflow_to_run=workflow,
             skip_matching=not filter_documents,
             raise_on_dispatch_error=True,
+            dispatch=partial(_dispatch, batch),
         )
         flush_pending_file_moves()
     except Exception as exc:
@@ -287,6 +326,124 @@ def _apply(
             # A notification outage must not make applied actions retryable.
             logger.exception("Failed to notify clients about document %s", document_id)
     return ("applied" if applied else "skipped"), ""
+
+
+def _record_document(
+    task: PaperlessTask,
+    document_id: int,
+    outcome: str,
+    message: str,
+) -> None:
+    progress = _result(task)["progress"]
+    if progress.get("retry_pending"):
+        progress["retry_pending"] -= 1
+        failure = task.workflowfailure_set.filter(document_id=document_id)
+        if outcome == "applied":
+            failure.delete()
+            progress["failed"] -= 1
+            progress["applied"] += 1
+        elif outcome == "failed":
+            failure.update(message=message)
+        # A skipped retry did not resolve the previous failure.
+    elif outcome == "failed":
+        WorkflowFailure.objects.create(
+            task=task,
+            document_id=document_id,
+            message=message,
+        )
+        progress["failed"] += 1
+    else:
+        progress[outcome] += 1
+    progress["processed"] += 1
+
+
+def _recheck_at() -> datetime:
+    return timezone.now() + timedelta(minutes=2)
+
+
+def _finish_batch(task: PaperlessTask, batch: WorkflowBatch) -> None:
+    progress = _result(task)["progress"]
+    batch.delete()
+    next_batch = task.workflowbatch_set.order_by("pk").first()
+    if next_batch is None:
+        if progress["failed"]:
+            _result(task)["error_message"] = (
+                f"Workflow failed for {progress['failed']} document(s)."
+            )
+            _save(task, "completed_with_errors")
+        else:
+            _save(task, "completed")
+    elif progress["state"] == "paused":
+        _save(task, "paused")
+    else:
+        _save(task, "queued")
+        _schedule(next_batch)
+
+
+@transaction.atomic
+def _action_finished(task_id: str, state: str) -> None:
+    if state not in states.READY_STATES:
+        return
+    link = WorkflowBatchAction.objects.filter(pk=task_id, finished=False)
+    parent_id = link.values_list("batch__task_id", flat=True).first()
+    if parent_id is None:
+        return
+    task = PaperlessTask.objects.select_for_update().filter(pk=parent_id).first()
+    action = link.select_related("batch").first()
+    if not task or not action or task.status == PaperlessTask.Status.REVOKED:
+        return
+    batch = action.batch
+    action.finished = True
+    if state != states.SUCCESS and not action.error:
+        action.error = (
+            f"Workflow action {task_id} ended with {state}. Check worker logs."
+        )
+    action.save(update_fields=["finished", "error"])
+    if action.position >= batch.position:
+        # The dispatcher is still adding actions. Its checkpoint will settle
+        # the document if every action finishes before dispatch closes.
+        return
+    siblings = batch.workflowbatchaction_set.filter(position=action.position)
+    if siblings.filter(finished=False).exists():
+        return
+    error = siblings.exclude(error="").values_list("error", flat=True).first()
+    siblings.delete()
+    progress = _result(task)["progress"]
+    progress["waiting"] -= 1
+    _record_document(
+        task,
+        batch.document_ids[action.position],
+        "failed" if error else "applied",
+        error or "",
+    )
+    if batch.position == len(batch.document_ids) and not progress["waiting"]:
+        _finish_batch(task, batch)
+    else:
+        _save(
+            task,
+            progress["state"],
+            notify=not progress["waiting"] or progress["processed"] % 10 == 0,
+        )
+
+
+@task_postrun.connect
+def _action_postrun(task_id: str, state: str, **kwargs: Any) -> None:
+    # Celery reuses the task ID for RETRY; only terminal states count.
+    if task_id and task_id.startswith(ACTION_PREFIX):
+        _action_finished(task_id, state)
+
+
+@task_failure.connect
+def _action_failure(task_id: str, **kwargs: Any) -> None:
+    # A worker lost to a hard timeout may never send postrun.
+    if task_id and task_id.startswith(ACTION_PREFIX):
+        _action_finished(task_id, states.FAILURE)
+
+
+@task_revoked.connect
+def _action_revoked(request: Any, **kwargs: Any) -> None:
+    if request and request.id and request.id.startswith(ACTION_PREFIX):
+        _action_finished(request.id, states.REVOKED)
 
 
 @transaction.atomic
@@ -308,57 +465,49 @@ def _checkpoint(
     ).update(in_flight=False, position=batch.position + 1):
         return False
     progress = _result(task)["progress"]
-    document_id = batch.document_ids[batch.position]
     if interrupted and progress["state"] == "running":
-        # The time since the last checkpoint includes worker downtime.
         progress["state"] = "interrupted"
-    if progress.get("retry_pending"):
-        progress["retry_pending"] -= 1
-        failure = task.workflowfailure_set.filter(document_id=document_id)
-        if outcome == "applied":
-            failure.delete()
-            progress["failed"] -= 1
-            progress["applied"] += 1
-        elif outcome == "failed":
-            failure.update(message=message)
-        # A skipped retry did not resolve the previous failure.
-    elif outcome == "failed":
-        WorkflowFailure.objects.create(
-            task=task,
-            document_id=document_id,
-            message=message,
-        )
-        progress["failed"] += 1
+    actions = batch.workflowbatchaction_set.filter(position=batch.position)
+    children = list(actions.values_list("finished", "error"))
+    if any(not finished for finished, _ in children):
+        if outcome == "failed":
+            # A later synchronous action failed after earlier actions were queued.
+            actions.update(error=message)
+        progress["waiting"] = progress.get("waiting", 0) + 1
     else:
-        progress[outcome] += 1
-    progress["processed"] += 1
+        if children:
+            message = message or next((error for _, error in children if error), "")
+            actions.delete()
+        _record_document(
+            task,
+            batch.document_ids[batch.position],
+            "failed" if message else outcome,
+            message,
+        )
     batch.position += 1
     state = progress["state"]
     if state == "cancelled":
         batch.delete()
+        progress["waiting"] = 0
         progress["updated_at"] = timezone.now().isoformat()
         task.save(update_fields=["result_data"])
         transaction.on_commit(partial(_notify, task, progress_only=True), robust=True)
         return False
 
     if batch.position == len(batch.document_ids):
-        batch.delete()
-        next_batch = task.workflowbatch_set.order_by("pk").first()
-        if next_batch is None:
-            if progress["failed"]:
-                _result(task)["error_message"] = (
-                    f"Workflow failed for {progress['failed']} document(s)."
-                )
-                _save(task, "completed_with_errors")
-            else:
-                _save(task, "completed")
-            return False
-        batch = next_batch
-        release = True
+        if not progress.get("waiting"):
+            _finish_batch(task, batch)
+        else:
+            # Yield the worker, including on single-worker installations.
+            batch.claim = None
+            batch.recover_at = _recheck_at()
+            batch.save(update_fields=["claim", "recover_at"])
+            _save(task, "paused" if state == "paused" else "running")
+        return False
 
     if release or state == "paused":
         batch.claim = None
-        batch.recover_at = None
+        batch.recover_at = _recheck_at() if progress.get("waiting") else None
         batch.save(update_fields=["claim", "recover_at"])
         if state != "paused":
             _schedule(batch)
@@ -382,6 +531,7 @@ def process_batch(task_id: int, batch_id: int) -> None:
     with set_actor(user) if settings.AUDIT_LOG_ENABLED else nullcontext():
         while _begin_document(batch):
             outcome, message = _apply(
+                batch,
                 batch.document_ids[batch.position],
                 workflow,
                 filter_documents=filter_documents,
@@ -424,12 +574,21 @@ def _recover_batch(task_id: int, batch_id: int) -> None:
             interrupted=True,
         )
     elif _result(task)["progress"]["state"] in ACTIVE:
+        if batch.position == len(batch.document_ids):
+            batch.recover_at = _recheck_at()
+            batch.save(update_fields=["recover_at"])
+            return
         if batch.claim:
             batch.claim = None
             batch.save(update_fields=["claim"])
             _result(task)["progress"]["state"] = "interrupted"
             _save(task, "interrupted")
         _schedule(batch)
+    elif not batch.claim:
+        batch.recover_at = (
+            _recheck_at() if _result(task)["progress"].get("waiting") else None
+        )
+        batch.save(update_fields=["recover_at"])
 
 
 @shared_task(ignore_result=True)
@@ -438,6 +597,14 @@ def recover_workflows() -> None:
     for task_id, batch_id in overdue.values_list("task_id", "pk"):
         try:
             _recover_batch(task_id, batch_id)
+            # Reconcile missed terminal signals without waiting for results or
+            # holding a database lock while querying the Celery backend.
+            pending = WorkflowBatchAction.objects.filter(
+                batch_id=batch_id,
+                finished=False,
+            )
+            for child_id in pending.values_list("task_id", flat=True):
+                _action_finished(child_id, AsyncResult(child_id).state)
         except (
             DatabaseError,
             KeyError,

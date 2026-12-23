@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import logging
-import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -21,6 +23,15 @@ from documents.plugins.base import StopConsumeTaskError
 from documents.signals import document_consumption_finished
 from documents.templating.workflows import parse_w_workflow_placeholders
 from documents.workflows.webhooks import send_webhook
+
+if TYPE_CHECKING:
+    import uuid
+    from collections.abc import Callable
+    from typing import Any
+
+    from celery import Task
+
+    ActionDispatcher = Callable[[Task[..., Any], dict[str, Any]], None]
 
 logger = logging.getLogger("paperless.workflows.actions")
 
@@ -222,6 +233,7 @@ def execute_webhook_action(
     original_file: Path,
     *,
     raise_on_error: bool = False,
+    dispatch: ActionDispatcher | None = None,
 ) -> None:
     try:
         data = {}
@@ -288,15 +300,17 @@ def execute_webhook_action(
                         document.mime_type,
                     ),
                 }
-        send_webhook.apply_async(
-            kwargs={
-                "url": action.webhook.url,
-                "data": data,
-                "headers": headers,
-                "files": files,
-                "as_json": action.webhook.as_json,
-            },
-        )
+        kwargs = {
+            "url": action.webhook.url,
+            "data": data,
+            "headers": headers,
+            "files": files,
+            "as_json": action.webhook.as_json,
+        }
+        if dispatch is None:
+            send_webhook.apply_async(kwargs=kwargs)
+        else:
+            dispatch(send_webhook, kwargs)
         logger.debug(
             f"Webhook to {action.webhook.url} queued",
             extra={"group": logging_group},
