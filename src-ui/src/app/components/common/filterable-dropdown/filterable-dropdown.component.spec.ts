@@ -803,11 +803,12 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
     ])
   })
 
-  it('does not resort items by default when document counts are set', () => {
+  it('promotes matching filters without committing temporary selections', () => {
     const first: Tag = { id: 57, name: 'First' }
     const second: Tag = { id: 58, name: 'Second' }
 
     selectionModel.items = [first, second]
+    selectionModel.toggle(first.id)
     selectionModel.documentCounts = [
       { id: second.id, document_count: 10 },
       { id: first.id, document_count: 0 },
@@ -815,9 +816,23 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
 
     expect(selectionModel.items.map((item) => item?.id ?? null)).toEqual([
       null,
-      first.id,
       second.id,
+      first.id,
     ])
+    expect(selectionModel.diff().itemsToAdd).toEqual([first])
+  })
+
+  it('moves a matching tag and its children together when counts arrive', () => {
+    const first: Tag = { id: 1, name: 'First', orderIndex: 0 }
+    const root: Tag = { id: 2, name: 'Root', orderIndex: 1 }
+    const child: Tag = { id: 3, name: 'Child', orderIndex: 2, parent: root.id }
+    selectionModel.items = [first, root, child]
+    selectionModel.documentCounts = [
+      { id: first.id, document_count: 0 },
+      { id: root.id, document_count: 2 },
+      { id: child.id, document_count: 1 },
+    ]
+    expect(selectionModel.items).toEqual([nullItem, root, child, first])
   })
 
   it('uses fallback document counts when selection data is missing', () => {

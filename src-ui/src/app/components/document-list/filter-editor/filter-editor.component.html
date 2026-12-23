@@ -40,7 +40,7 @@
           filterPlaceholder="Filter tags" i18n-filterPlaceholder
           [(selectionModel)]="tagSelectionModel"
           (selectionModelChange)="updateRules()"
-          (opened)="onTagsDropdownOpen()"
+          (opened)="onFilterDropdownOpen('tags', $event)"
           [documentCounts]="tagDocumentCounts"
           [allowSelectNone]="true"
           [disabled]="disabled"
@@ -51,7 +51,7 @@
           filterPlaceholder="Filter correspondents" i18n-filterPlaceholder
           [(selectionModel)]="correspondentSelectionModel"
           (selectionModelChange)="updateRules()"
-          (opened)="onCorrespondentDropdownOpen()"
+          (opened)="onFilterDropdownOpen('correspondents', $event)"
           [documentCounts]="correspondentDocumentCounts"
           [allowSelectNone]="true"
           [disabled]="disabled"
@@ -62,7 +62,7 @@
             filterPlaceholder="Filter document types" i18n-filterPlaceholder
             [(selectionModel)]="documentTypeSelectionModel"
             (selectionModelChange)="updateRules()"
-            (opened)="onDocumentTypeDropdownOpen()"
+            (opened)="onFilterDropdownOpen('document_types', $event)"
             [documentCounts]="documentTypeDocumentCounts"
             [allowSelectNone]="true"
             [disabled]="disabled"
@@ -73,7 +73,7 @@
           filterPlaceholder="Filter storage paths" i18n-filterPlaceholder
           [(selectionModel)]="storagePathSelectionModel"
           (selectionModelChange)="updateRules()"
-          (opened)="onStoragePathDropdownOpen()"
+          (opened)="onFilterDropdownOpen('storage_paths', $event)"
           [documentCounts]="storagePathDocumentCounts"
           [allowSelectNone]="true"
           [disabled]="disabled"

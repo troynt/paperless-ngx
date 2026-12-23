@@ -95,9 +95,7 @@ export class FilterableDropdownSelectionModel {
     this._documentCounts.set(
       new Map(counts.map((c) => [c.id, c.document_count]))
     )
-    if (this.editing) {
-      this._items.set(this.sortItems(this.items))
-    }
+    this._items.set(this.sortItems(this.items))
   }
 
   get items(): MatchingModel[] {
@@ -829,7 +827,7 @@ export class FilterableDropdownComponent
   apply = new EventEmitter<ChangedItems>()
 
   @Output()
-  opened = new EventEmitter()
+  opened = new EventEmitter<FilterableDropdownComponent>()
 
   @Output()
   extraButton = new EventEmitter<ChangedItems>()

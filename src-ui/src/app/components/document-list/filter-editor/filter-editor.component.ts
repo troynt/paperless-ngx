@@ -1173,6 +1173,11 @@ export class FilterEditorComponent
   @Output()
   countsRequested = new EventEmitter<FilterCountField>()
 
+  private activeFilter?: {
+    field: FilterCountField
+    menu: FilterableDropdownComponent
+  }
+
   @Input()
   set selectionData(selectionData: Partial<SelectionData>) {
     this.tagDocumentCounts = selectionData?.selected_tags ?? null
@@ -1182,6 +1187,16 @@ export class FilterEditorComponent
       selectionData?.selected_correspondents ?? null
     this.storagePathDocumentCounts =
       selectionData?.selected_storage_paths ?? null
+
+    // A filter change can invalidate counts while a multi-select stays open.
+    if (
+      !this.disabled &&
+      this.activeFilter?.menu.dropdown.isOpen() &&
+      selectionData &&
+      Object.keys(selectionData).length === 0
+    ) {
+      this.countsRequested.emit(this.activeFilter.field)
+    }
   }
 
   rulesModified: boolean = false
@@ -1335,24 +1350,13 @@ export class FilterEditorComponent
     this.storagePathSelectionModel.toggle(storagePathID)
   }
 
-  onTagsDropdownOpen() {
-    this.tagSelectionModel.apply()
-    this.countsRequested.emit('tags')
-  }
-
-  onCorrespondentDropdownOpen() {
-    this.correspondentSelectionModel.apply()
-    this.countsRequested.emit('correspondents')
-  }
-
-  onDocumentTypeDropdownOpen() {
-    this.documentTypeSelectionModel.apply()
-    this.countsRequested.emit('document_types')
-  }
-
-  onStoragePathDropdownOpen() {
-    this.storagePathSelectionModel.apply()
-    this.countsRequested.emit('storage_paths')
+  onFilterDropdownOpen(
+    field: FilterCountField,
+    menu: FilterableDropdownComponent
+  ) {
+    menu.selectionModel.apply()
+    this.activeFilter = { field, menu }
+    this.countsRequested.emit(field)
   }
 
   updateTextFilter(text, updateRules = true) {

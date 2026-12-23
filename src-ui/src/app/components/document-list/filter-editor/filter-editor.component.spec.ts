@@ -2174,15 +2174,24 @@ describe('FilterEditorComponent', () => {
 
   // The rest
 
-  it('requests only the opened filter and clears counts when the query changes', () => {
+  it('refreshes invalidated counts only while the filter is open', () => {
     const requested = jest.spyOn(component.countsRequested, 'emit')
-    component.onTagsDropdownOpen()
+    const tagsMenu: FilterableDropdownComponent = fixture.debugElement.query(
+      By.directive(FilterableDropdownComponent)
+    ).componentInstance
+    tagsMenu.dropdown.open()
     expect(requested).toHaveBeenCalledTimes(1)
     expect(requested).toHaveBeenCalledWith('tags')
     component.selectionData = { selected_tags: [{ id: 22, document_count: 2 }] }
     expect(component.tagDocumentCounts).toEqual([{ id: 22, document_count: 2 }])
+    tagsMenu.selectionModel.toggle(tags[0].id)
     component.selectionData = {}
     expect(component.tagDocumentCounts).toBeNull()
+    expect(requested).toHaveBeenCalledTimes(2)
+    expect(requested).toHaveBeenLastCalledWith('tags')
+    tagsMenu.dropdown.close()
+    component.selectionData = {}
+    expect(requested).toHaveBeenCalledTimes(2)
   })
 
   it('should support setting selection data', () => {

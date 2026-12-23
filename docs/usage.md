@@ -84,7 +84,8 @@ by title, ASN, and use advanced search syntax.
 
 Open a tag, correspondent, document type or storage path filter to load its
 counts. They reflect all documents matching your current search and filters.
-Changing pages or sorting the list reuses those counts.
+Changing pages or sorting the list reuses those counts. If you change a
+filter while its menu is open, the counts and item order update in place.
 
 ### Document Detail
 

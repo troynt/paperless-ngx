@@ -431,11 +431,12 @@ export class BulkEditorComponent
 
   private applySelectionData(
     items: SelectionDataItem[],
-    selectionModel: FilterableDropdownSelectionModel
+    selectionModel: FilterableDropdownSelectionModel,
+    selectedCount: number
   ) {
     let selectionData = new Map<number, ToggleableItemState>()
     items.forEach((i) => {
-      if (i.document_count == this.list.selectedCount) {
+      if (i.document_count === selectedCount) {
         selectionData.set(i.id, ToggleableItemState.Selected)
       } else if (i.document_count > 0) {
         selectionData.set(i.id, ToggleableItemState.PartiallySelected)
@@ -462,6 +463,22 @@ export class BulkEditorComponent
     return this.list.selectedCount
   }
 
+  private matchesSelection(selection: DocumentSelectionQuery): boolean {
+    if (Boolean(selection.all) !== this.list.allSelected) return false
+    if (
+      selection.all &&
+      JSON.stringify(selection.filters) !==
+        JSON.stringify(queryParamsFromFilterRules(this.list.filterRules))
+    ) {
+      return false
+    }
+    const ids = selection.all
+      ? selection.excluded_documents
+      : selection.documents
+    const current = selection.all ? this.list.excluded : this.list.selected
+    return ids.length === current.size && ids.every((id) => current.has(id))
+  }
+
   private loadCounts(
     field: FilterCountField,
     counts: WritableSignal<SelectionDataItem[]>,
@@ -477,20 +494,28 @@ export class BulkEditorComponent
           ?.dropdown.close()
       }
     }
+    const selection = this.getSelectionQuery()
+    const selectedCount = this.list.selectedCount
     const request =
-      this.list.allSelected && this.list.excluded.size === 0
+      selection.all && selection.excluded_documents.length === 0
         ? this.list.getFilterCounts(field)
         : this.documentService
-            .getSelectionData(this.getSelectionQuery())
+            .getSelectionData(selection)
             .pipe(map((data) => data[`selected_${field}`]))
     this.countsRequest = request
       .pipe(takeUntil(this.unsubscribeNotifier))
       .subscribe({
         next: (items) => {
+          if (
+            selectedCount !== this.list.selectedCount ||
+            !this.matchesSelection(selection)
+          ) {
+            return
+          }
           counts.set(items)
-          this.applySelectionData(items, model)
+          this.applySelectionData(items, model, selectedCount)
         },
-        // A list refresh can complete the shared request without a result.
+        // Close on cancellation or when the response no longer matches.
         complete: closePendingMenu,
         error: (error) => {
           closePendingMenu()

@@ -452,6 +452,50 @@ describe('BulkEditorComponent', () => {
     }
   )
 
+  it.each([false, true])(
+    'rejects stale counts when IDs change without changing selection size (all: %s)',
+    (all) => {
+      jest.spyOn(permissionsService, 'currentUserCan').mockReturnValue(true)
+      jest
+        .spyOn(documentListViewService, 'allSelected', 'get')
+        .mockReturnValue(all)
+      jest
+        .spyOn(documentListViewService, 'selectedCount', 'get')
+        .mockReturnValue(3)
+      const ids = all
+        ? documentListViewService.excluded
+        : documentListViewService.selected
+      ids.add(1).add(2).add(3)
+      fixture.detectChanges()
+      const menu: FilterableDropdownComponent = fixture.debugElement.query(
+        By.directive(FilterableDropdownComponent)
+      ).componentInstance
+      menu.dropdown.open()
+      const pending = httpTestingController.expectOne(
+        `${environment.apiBaseUrl}documents/selection_data/`
+      )
+      ids.delete(1)
+      ids.add(4)
+      pending.flush(selectionData)
+      expect(menu.dropdown.isOpen()).toBe(false)
+      expect(component.tagDocumentCounts()).toBeUndefined()
+      expect(component.tagSelectionModel.selectionSize()).toBe(0)
+    }
+  )
+
+  it('discards full-query counts if a document was excluded while loading', () => {
+    jest
+      .spyOn(documentListViewService, 'allSelected', 'get')
+      .mockReturnValue(true)
+    component.openTagsDropdown()
+    const pending = httpTestingController.expectOne(
+      `${environment.apiBaseUrl}documents/filter_counts/?field=tags`
+    )
+    documentListViewService.excluded.add(4)
+    pending.flush(selectionData.selected_tags)
+    expect(component.tagDocumentCounts()).toBeUndefined()
+  })
+
   it('discards pending counts when reopening with exclusions', () => {
     jest
       .spyOn(documentListViewService, 'allSelected', 'get')
