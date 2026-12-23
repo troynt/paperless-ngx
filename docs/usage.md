@@ -82,6 +82,10 @@ the list will allow you to perform the various bulk edit operations. The
 document list also includes a search bar that allows you to search for documents
 by title, ASN, and use advanced search syntax.
 
+Open a tag, correspondent, document type or storage path filter to load its
+counts. They reflect all documents matching your current search and filters.
+Changing pages or sorting the list reuses those counts.
+
 ### Document Detail
 
 The document detail page shows all the information about a single document.

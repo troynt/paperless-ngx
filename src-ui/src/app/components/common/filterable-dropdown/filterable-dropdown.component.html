@@ -37,33 +37,33 @@
           <div *cdkVirtualFor="let item of filteredItems; trackBy: trackByItem; let i = index">
             <pngx-toggleable-dropdown-button
               [item]="item"
-              [hideCount]="hideCount(item)"
+              [hideCount]="countsPending || hideCount(item)"
               [opacifyCount]="!editing"
               [state]="selectionModel.get(item.id)"
               [count]="getUpdatedDocumentCount(item.id)"
               (toggled)="selectionModel.toggle(item.id)"
               (exclude)="excludeClicked(item.id)"
-              [disabled]="disabled">
+              [disabled]="disabled || (editing && countsPending)">
             </pngx-toggleable-dropdown-button>
           </div>
         </cdk-virtual-scroll-viewport>
       }
       @if (editing) {
         @if (filteredItems.length === 0 && createRef !== undefined && filterText?.length > 0) {
-          <button class="list-group-item list-group-item-action bg-light" (click)="createClicked()" [disabled]="disabled">
+          <button class="list-group-item list-group-item-action bg-light" (click)="createClicked()" [disabled]="disabled || countsPending">
             <span class="ms-2"><ng-container i18n>Create</ng-container> "{{filterText}}"</span>
             <pngx-bs-icon width="1.5em" height="1em" name="plus"></pngx-bs-icon>
           </button>
         }
         @if (filteredItems.length > 0) {
-          <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="applyClicked()" [disabled]="!modelIsDirty() || disabled">
+          <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="applyClicked()" [disabled]="!modelIsDirty() || disabled || countsPending">
             <span class="ms-2" [ngClass]="{'fw-bold': modelIsDirty()}" i18n>Apply</span>
             <pngx-bs-icon width="1.5em" height="1em" name="arrow-right"></pngx-bs-icon>
           </button>
         }
       }
       @if (extraButtonTitle && (showExtraButtonIfEmpty || filteredItems?.length > 0)) {
-        <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="extraButtonClicked($event)" [disabled]="disabled">
+        <button class="list-group-item list-group-item-action bg-light d-flex align-items-center" (click)="extraButtonClicked($event)" [disabled]="disabled || (editing && countsPending)">
           <span class="ms-2 fw-bold">{{extraButtonTitle}}</span>
           <pngx-bs-icon width="1.5em" height="1em" name="arrow-right"></pngx-bs-icon>
         </button>

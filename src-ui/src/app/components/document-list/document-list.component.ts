@@ -33,6 +33,7 @@ import {
 } from 'src/app/data/document'
 import { FilterRule } from 'src/app/data/filter-rule'
 import { FILTER_FULLTEXT_MORELIKE } from 'src/app/data/filter-rule-type'
+import { FilterCountField } from 'src/app/data/results'
 import { SavedView } from 'src/app/data/saved-view'
 import { SETTINGS_KEYS } from 'src/app/data/ui-settings'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
@@ -236,6 +237,16 @@ export class DocumentListComponent
 
   onSort(event: SortEvent) {
     this.list.setSort(event.column, event.reverse)
+  }
+
+  loadFilterCounts(field: FilterCountField) {
+    this.list.getFilterCounts(field).subscribe({
+      error: (error) =>
+        this.toastService.showError(
+          $localize`Error loading document counts`,
+          error
+        ),
+    })
   }
 
   onFilterRulesChange(filterRules: FilterRule[]) {

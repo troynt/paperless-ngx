@@ -13,6 +13,7 @@ from datetime import datetime
 from datetime import timedelta
 from http import HTTPStatus
 from inspect import signature
+from itertools import batched
 from itertools import islice
 from pathlib import Path
 from time import mktime
@@ -2731,6 +2732,82 @@ class ChatStreamingView(GenericAPIView[Any]):
     ),
 )
 class UnifiedSearchViewSet(DocumentViewSet):
+    count_fields = {
+        "tags": (Tag, "tag_id"),
+        "correspondents": (Correspondent, "correspondent_id"),
+        "document_types": (DocumentType, "document_type_id"),
+        "storage_paths": (StoragePath, "storage_path_id"),
+        "custom_fields": (CustomField, "field_id"),
+    }
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("field", str, required=True, enum=list(count_fields)),
+        ],
+        responses={
+            200: inline_serializer(
+                name="DocumentFilterCount",
+                many=True,
+                fields={
+                    "id": serializers.IntegerField(),
+                    "document_count": serializers.IntegerField(),
+                },
+            ),
+        },
+    )
+    @action(detail=False, methods=["get"], pagination_class=None)
+    def filter_counts(self, request):
+        """Count matching documents for one filter, independent of pagination."""
+        field = serializers.ChoiceField(choices=list(self.count_fields)).run_validation(
+            request.query_params.get("field"),
+        )
+        model, column = self.count_fields[field]
+        if not request.user.has_perm(f"documents.view_{model._meta.model_name}"):
+            raise PermissionDenied
+        items = model._default_manager.all()
+        if model is not CustomField:
+            items = PermittedObjectsFilter().filter_queryset(request, items, self)
+
+        documents = self.filter_queryset(self.get_queryset()).order_by()
+        search_ids = DocumentSelectionMixin.search_document_ids(
+            user=request.user,
+            filters=request.query_params,
+        )
+
+        def counts_for(matches):
+            # Keep the filter joins separate: a document matching tag A must
+            # still contribute to its other tags, and only once per tag.
+            if model is Tag:
+                rows = Document.tags.through.objects.filter(
+                    document_id__in=matches.values("pk"),
+                )
+            elif model is CustomField:
+                rows = CustomFieldInstance.objects.filter(
+                    document_id__in=matches.values("pk"),
+                )
+            else:
+                rows = matches
+            return dict(
+                rows.order_by()
+                .values_list(column)
+                .annotate(
+                    count=Count("pk", distinct=True),
+                ),
+            )
+
+        if search_ids is None:
+            counts = counts_for(documents)
+        else:
+            counts = Counter()
+            for batch in batched(search_ids, self.selection_data_batch_size):
+                counts.update(counts_for(documents.filter(pk__in=batch)))
+        return Response(
+            [
+                {"id": pk, "document_count": counts.get(pk, 0)}
+                for pk in items.order_by().values_list("pk", flat=True)
+            ],
+        )
+
     def get_serializer_class(self):
         if self._is_search_request():
             return SearchResultSerializer
@@ -3067,8 +3144,8 @@ class SavedViewViewSet(BulkPermissionMixin, PassUserMixin, ModelViewSet[SavedVie
 
 
 class DocumentSelectionMixin:
-    def _get_search_document_ids(
-        self,
+    @staticmethod
+    def search_document_ids(
         *,
         user: User,
         filters: dict[str, Any],
@@ -3150,7 +3227,7 @@ class DocumentSelectionMixin:
             raise translate_validation(filterset.errors)
         filtered_documents = filterset.qs.distinct()
         # tantivy-filtered docs (if search params provided)
-        search_filtered_ids = self._get_search_document_ids(
+        search_filtered_ids = self.search_document_ids(
             user=user,
             filters=filters,
         )

@@ -69,7 +69,7 @@ export class FilterableDropdownSelectionModel {
   readonly temporaryLogicalOperator = signal(LogicalOperator.And)
   private readonly _intersection = signal(Intersection.Include)
   readonly temporaryIntersection = signal(Intersection.Include)
-  private readonly _documentCounts = signal<SelectionDataItem[]>([])
+  private readonly _documentCounts = signal(new Map<number, number>())
   private readonly _items = signal<MatchingModel[]>([])
   private readonly _selectionStates = signal(
     new Map<number, ToggleableItemState>()
@@ -92,7 +92,9 @@ export class FilterableDropdownSelectionModel {
   }
 
   public set documentCounts(counts: SelectionDataItem[]) {
-    this._documentCounts.set(counts)
+    this._documentCounts.set(
+      new Map(counts.map((c) => [c.id, c.document_count]))
+    )
     if (this.editing) {
       this._items.set(this.sortItems(this.items))
     }
@@ -162,13 +164,13 @@ export class FilterableDropdownSelectionModel {
       ) {
         return -1
       } else if (
-        this._documentCounts().length &&
+        this._documentCounts().size &&
         this.getDocumentCount(b.id) === 0 &&
         this.getDocumentCount(a.id) > this.getDocumentCount(b.id)
       ) {
         return -1
       } else if (
-        this._documentCounts().length &&
+        this._documentCounts().size &&
         this.getDocumentCount(a.id) === 0 &&
         this.getDocumentCount(a.id) < this.getDocumentCount(b.id)
       ) {
@@ -178,7 +180,7 @@ export class FilterableDropdownSelectionModel {
       }
     })
 
-    return this._documentCounts().length
+    return this._documentCounts().size
       ? this.promoteBranchesWithDocumentCounts(sorted)
       : sorted
   }
@@ -473,7 +475,7 @@ export class FilterableDropdownSelectionModel {
   }
 
   getDocumentCount(id: number) {
-    return this._documentCounts().find((c) => c.id === id)?.document_count
+    return this._documentCounts().get(id)
   }
 
   private promoteBranchesWithDocumentCounts(
@@ -806,10 +808,11 @@ export class FilterableDropdownComponent
 
   @Input()
   set documentCounts(counts: SelectionDataItem[]) {
-    if (counts) {
-      this.selectionModel.documentCounts = counts
-    }
+    this.countsPending = counts == null
+    this.selectionModel.documentCounts = counts ?? []
   }
+
+  countsPending = false
 
   @Input()
   shortcutKey: string
@@ -933,6 +936,7 @@ export class FilterableDropdownComponent
   }
 
   listFilterEnter(): void {
+    if (this.editing && this.countsPending) return
     const filtered = this.filteredItems
     if (filtered.length == 1) {
       this.selectionModel.toggle(filtered[0].id)

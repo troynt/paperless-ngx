@@ -1,6 +1,6 @@
-import { Injectable, inject, signal } from '@angular/core'
+import { inject, Injectable, signal } from '@angular/core'
 import { ParamMap, Router, UrlTree } from '@angular/router'
-import { Observable, Subject, takeUntil } from 'rxjs'
+import { Observable, shareReplay, Subject, takeUntil, tap } from 'rxjs'
 import {
   DEFAULT_DISPLAY_FIELDS,
   DisplayField,
@@ -8,7 +8,11 @@ import {
   Document,
 } from '../data/document'
 import { FilterRule } from '../data/filter-rule'
-import { DocumentResults, SelectionData } from '../data/results'
+import {
+  FilterCountField,
+  SelectionData,
+  SelectionDataItem,
+} from '../data/results'
 import { SavedView } from '../data/saved-view'
 import { DOCUMENT_LIST_SERVICE } from '../data/storage-keys'
 import { SETTINGS_KEYS } from '../data/ui-settings'
@@ -128,7 +132,38 @@ export class DocumentListViewService {
   rangeSelectionAnchorIndex: number
   lastRangeSelectionToIndex: number
 
-  selectionData?: SelectionData
+  readonly selectionData = signal<Partial<SelectionData>>({})
+  private readonly countRequests = new Map<
+    FilterCountField,
+    Observable<SelectionDataItem[]>
+  >()
+  private readonly countsInvalidated = new Subject<void>()
+
+  getFilterCounts(field: FilterCountField): Observable<SelectionDataItem[]> {
+    let request = this.countRequests.get(field)
+    if (!request) {
+      request = this.documentService
+        .getFilterCounts(field, this.filterRules)
+        .pipe(
+          takeUntil(this.countsInvalidated),
+          tap((counts) =>
+            this.selectionData.update((data) => ({
+              ...data,
+              [`selected_${field}`]: counts,
+            }))
+          ),
+          shareReplay({ bufferSize: 1, refCount: true })
+        )
+      this.countRequests.set(field, request)
+    }
+    return request
+  }
+
+  private clearFilterCounts() {
+    this.countsInvalidated.next()
+    this.countRequests.clear()
+    this.selectionData.set({})
+  }
 
   private unsubscribeNotifier: Subject<any> = new Subject()
 
@@ -251,6 +286,7 @@ export class DocumentListViewService {
 
   public cancelPending(): void {
     this.unsubscribeNotifier.next(true)
+    this.clearFilterCounts()
   }
 
   activateSavedView(view: SavedView) {
@@ -259,6 +295,7 @@ export class DocumentListViewService {
       this._activeSavedViewId = view.id
       this.loadSavedView(view)
     } else {
+      if (this._activeSavedViewId !== null) this.clearFilterCounts()
       this._activeSavedViewId = null
     }
     this.markChanged()
@@ -304,6 +341,7 @@ export class DocumentListViewService {
   }
 
   loadSavedView(view: SavedView, closeCurrentView: boolean = false) {
+    this.clearFilterCounts()
     if (closeCurrentView) {
       this._activeSavedViewId = null
     }
@@ -348,7 +386,13 @@ export class DocumentListViewService {
   }
 
   reload(onFinish?, updateQueryParams: boolean = true) {
-    this.cancelPending()
+    this.clearFilterCounts()
+    this.loadPage(onFinish, updateQueryParams)
+  }
+
+  private loadPage(onFinish?, updateQueryParams: boolean = true) {
+    this.unsubscribeNotifier.next(true)
+    const reusingCounts = this.countRequests.size > 0
     this.isReloading = true
     this.error = null
     this.markChanged()
@@ -360,17 +404,22 @@ export class DocumentListViewService {
         activeListViewState.sortField,
         activeListViewState.sortReverse,
         activeListViewState.filterRules,
-        { truncate_content: true, include_selection_data: true }
+        { truncate_content: true }
       )
       .pipe(takeUntil(this.unsubscribeNotifier))
       .subscribe({
         next: (result) => {
-          const resultWithSelectionData = result as DocumentResults
           this.initialized = true
           this.isReloading = false
+          if (
+            reusingCounts &&
+            activeListViewState.collectionSize != null &&
+            activeListViewState.collectionSize !== result.count
+          ) {
+            this.clearFilterCounts()
+          }
           activeListViewState.collectionSize = result.count
           activeListViewState.documents = result.results
-          this.selectionData = resultWithSelectionData.selection_data ?? null
           this.syncSelectedToCurrentPage()
           this.markChanged()
 
@@ -409,7 +458,7 @@ export class DocumentListViewService {
             // e.g. field was deleted
             this.sortField = 'created'
           } else {
-            this.selectionData = null
+            this.clearFilterCounts()
             let errorMessage
             if (
               typeof error.error === 'object' &&
@@ -470,7 +519,7 @@ export class DocumentListViewService {
   set sortField(field: string) {
     this.activeListViewState.sortField = field
     this.markChanged()
-    this.reload()
+    this.loadPage()
     this.saveDocumentListView()
   }
 
@@ -482,7 +531,7 @@ export class DocumentListViewService {
   set sortReverse(reverse: boolean) {
     this.activeListViewState.sortReverse = reverse
     this.markChanged()
-    this.reload()
+    this.loadPage()
     this.saveDocumentListView()
   }
 
@@ -505,7 +554,7 @@ export class DocumentListViewService {
     if (this.activeListViewState.currentPage == page) return
     this.activeListViewState.currentPage = page
     this.markChanged()
-    this.reload()
+    this.loadPage()
     this.saveDocumentListView()
   }
 
@@ -547,7 +596,7 @@ export class DocumentListViewService {
     this.activeListViewState.sortField = field
     this.activeListViewState.sortReverse = reverse
     this.markChanged()
-    this.reload()
+    this.loadPage()
     this.saveDocumentListView()
   }
 
@@ -570,7 +619,7 @@ export class DocumentListViewService {
   set pageSize(size: number) {
     this.activeListViewState.pageSize = size
     this.markChanged()
-    this.reload()
+    this.loadPage()
     this.saveDocumentListView()
   }
 

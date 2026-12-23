@@ -5,6 +5,8 @@ import {
   OnDestroy,
   OnInit,
   signal,
+  viewChildren,
+  WritableSignal,
 } from '@angular/core'
 import {
   FormControl,
@@ -19,13 +21,21 @@ import {
   NgbModalRef,
 } from '@ng-bootstrap/ng-bootstrap'
 import { saveAs } from 'file-saver'
-import { first, map, Observable, Subject, switchMap, takeUntil } from 'rxjs'
+import {
+  first,
+  map,
+  Observable,
+  Subject,
+  Subscription,
+  switchMap,
+  takeUntil,
+} from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { ConfirmDialogComponent } from 'src/app/components/common/confirm-dialog/confirm-dialog.component'
 import { BulkOperationResponse } from 'src/app/data/bulk-operation'
 import { CustomField } from 'src/app/data/custom-field'
 import { MatchingModel } from 'src/app/data/matching-model'
-import { SelectionDataItem } from 'src/app/data/results'
+import { FilterCountField, SelectionDataItem } from 'src/app/data/results'
 import { SETTINGS_KEYS } from 'src/app/data/ui-settings'
 import { Workflow } from 'src/app/data/workflow'
 import { WorkflowTriggerType } from 'src/app/data/workflow-trigger'
@@ -129,6 +139,8 @@ export class BulkEditorComponent
   readonly documentTypeDocumentCounts = signal<SelectionDataItem[]>(undefined)
   readonly storagePathDocumentCounts = signal<SelectionDataItem[]>(undefined)
   readonly customFieldDocumentCounts = signal<SelectionDataItem[]>(undefined)
+  private readonly dropdowns = viewChildren(FilterableDropdownComponent)
+  private countsRequest?: Subscription
   readonly awaitingDownload = signal(false)
 
   unsubscribeNotifier: Subject<any> = new Subject()
@@ -450,122 +462,80 @@ export class BulkEditorComponent
     return this.list.selectedCount
   }
 
-  openTagsDropdown() {
-    // If none excluded, use the selection data already available in the list view, otherwise fetch
-    if (this.list.allSelected && this.list.excluded.size === 0) {
-      const selectionData = this.list.selectionData
-      this.tagDocumentCounts.set(selectionData?.selected_tags ?? [])
-      this.applySelectionData(this.tagDocumentCounts(), this.tagSelectionModel)
-      return
+  private loadCounts(
+    field: FilterCountField,
+    counts: WritableSignal<SelectionDataItem[]>,
+    model: FilterableDropdownSelectionModel
+  ) {
+    this.countsRequest?.unsubscribe()
+    counts.set(undefined)
+    model.reset(true)
+    const closePendingMenu = () => {
+      if (counts() === undefined) {
+        this.dropdowns()
+          .find((menu) => menu.selectionModel === model)
+          ?.dropdown.close()
+      }
     }
-
-    this.documentService
-      .getSelectionData(this.getSelectionQuery())
-      .pipe(first())
-      .subscribe((s) => {
-        this.tagDocumentCounts.set(s.selected_tags)
-        this.applySelectionData(s.selected_tags, this.tagSelectionModel)
+    const request =
+      this.list.allSelected && this.list.excluded.size === 0
+        ? this.list.getFilterCounts(field)
+        : this.documentService
+            .getSelectionData(this.getSelectionQuery())
+            .pipe(map((data) => data[`selected_${field}`]))
+    this.countsRequest = request
+      .pipe(takeUntil(this.unsubscribeNotifier))
+      .subscribe({
+        next: (items) => {
+          counts.set(items)
+          this.applySelectionData(items, model)
+        },
+        // A list refresh can complete the shared request without a result.
+        complete: closePendingMenu,
+        error: (error) => {
+          closePendingMenu()
+          this.toastService.showError(
+            $localize`Error loading document counts`,
+            error
+          )
+        },
       })
+  }
+
+  openTagsDropdown() {
+    this.loadCounts('tags', this.tagDocumentCounts, this.tagSelectionModel)
   }
 
   openDocumentTypeDropdown() {
-    if (this.list.allSelected && this.list.excluded.size === 0) {
-      const selectionData = this.list.selectionData
-      this.documentTypeDocumentCounts.set(
-        selectionData?.selected_document_types ?? []
-      )
-      this.applySelectionData(
-        this.documentTypeDocumentCounts(),
-        this.documentTypeSelectionModel
-      )
-      return
-    }
-
-    this.documentService
-      .getSelectionData(this.getSelectionQuery())
-      .pipe(first())
-      .subscribe((s) => {
-        this.documentTypeDocumentCounts.set(s.selected_document_types)
-        this.applySelectionData(
-          s.selected_document_types,
-          this.documentTypeSelectionModel
-        )
-      })
+    this.loadCounts(
+      'document_types',
+      this.documentTypeDocumentCounts,
+      this.documentTypeSelectionModel
+    )
   }
 
   openCorrespondentDropdown() {
-    if (this.list.allSelected && this.list.excluded.size === 0) {
-      const selectionData = this.list.selectionData
-      this.correspondentDocumentCounts.set(
-        selectionData?.selected_correspondents ?? []
-      )
-      this.applySelectionData(
-        this.correspondentDocumentCounts(),
-        this.correspondentSelectionModel
-      )
-      return
-    }
-
-    this.documentService
-      .getSelectionData(this.getSelectionQuery())
-      .pipe(first())
-      .subscribe((s) => {
-        this.correspondentDocumentCounts.set(s.selected_correspondents)
-        this.applySelectionData(
-          s.selected_correspondents,
-          this.correspondentSelectionModel
-        )
-      })
+    this.loadCounts(
+      'correspondents',
+      this.correspondentDocumentCounts,
+      this.correspondentSelectionModel
+    )
   }
 
   openStoragePathDropdown() {
-    if (this.list.allSelected && this.list.excluded.size === 0) {
-      const selectionData = this.list.selectionData
-      this.storagePathDocumentCounts.set(
-        selectionData?.selected_storage_paths ?? []
-      )
-      this.applySelectionData(
-        this.storagePathDocumentCounts(),
-        this.storagePathsSelectionModel
-      )
-      return
-    }
-
-    this.documentService
-      .getSelectionData(this.getSelectionQuery())
-      .pipe(first())
-      .subscribe((s) => {
-        this.storagePathDocumentCounts.set(s.selected_storage_paths)
-        this.applySelectionData(
-          s.selected_storage_paths,
-          this.storagePathsSelectionModel
-        )
-      })
+    this.loadCounts(
+      'storage_paths',
+      this.storagePathDocumentCounts,
+      this.storagePathsSelectionModel
+    )
   }
 
   openCustomFieldsDropdown() {
-    if (this.list.allSelected && this.list.excluded.size === 0) {
-      const selectionData = this.list.selectionData
-      this.customFieldDocumentCounts.set(
-        selectionData?.selected_custom_fields ?? []
-      )
-      this.applySelectionData(
-        this.customFieldDocumentCounts(),
-        this.customFieldsSelectionModel
-      )
-      return
-    }
-
-    this.documentService
-      .getSelectionData(this.getSelectionQuery())
-      .pipe(first())
-      .subscribe((s) => {
-        this.customFieldDocumentCounts.set(s.selected_custom_fields)
-        this.applySelectionData(
-          s.selected_custom_fields,
-          this.customFieldsSelectionModel
-        )
-      })
+    this.loadCounts(
+      'custom_fields',
+      this.customFieldDocumentCounts,
+      this.customFieldsSelectionModel
+    )
   }
 
   private _localizeList(items: MatchingModel[]) {

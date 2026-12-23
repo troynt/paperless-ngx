@@ -413,6 +413,22 @@ class TestDocumentSearchApi(DirectoriesMixin, APITestCase):
                 [{"id": pk, "document_count": 2}],
             )
 
+    def test_filter_counts_intersect_search_and_filters_across_batches(self) -> None:
+        tag = Tag.objects.create(name="tag")
+        for i, title in enumerate(["bank", "bank", "bank", "other"]):
+            doc = Document.objects.create(title=title, checksum=str(i))
+            if i != 2:
+                doc.tags.add(tag)
+            get_backend().add_or_update(doc)
+
+        with mock.patch.object(DocumentViewSet, "selection_data_batch_size", 1):
+            response = self.client.get(
+                "/api/documents/filter_counts/",
+                {"field": "tags", "query": "bank", "tags__id__in": tag.pk},
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [{"id": tag.pk, "document_count": 2}])
+
     def test_search_custom_field_ordering(self) -> None:
         custom_field = CustomField.objects.create(
             name="Sortable field",

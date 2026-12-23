@@ -82,7 +82,11 @@ import {
   FILTER_TITLE_CONTENT,
   NEGATIVE_NULL_FILTER_VALUE,
 } from 'src/app/data/filter-rule-type'
-import { SelectionData, SelectionDataItem } from 'src/app/data/results'
+import {
+  FilterCountField,
+  SelectionData,
+  SelectionDataItem,
+} from 'src/app/data/results'
 import {
   PermissionAction,
   PermissionType,
@@ -383,7 +387,6 @@ export class FilterEditorComponent
   correspondentDocumentCounts: SelectionDataItem[]
   documentTypeDocumentCounts: SelectionDataItem[]
   storagePathDocumentCounts: SelectionDataItem[]
-  customFieldDocumentCounts: SelectionDataItem[]
 
   _textFilter = ''
   _moreLikeId: number
@@ -1167,8 +1170,11 @@ export class FilterEditorComponent
   @Output()
   resetFilterRules = new EventEmitter<FilterRule[]>()
 
+  @Output()
+  countsRequested = new EventEmitter<FilterCountField>()
+
   @Input()
-  set selectionData(selectionData: SelectionData) {
+  set selectionData(selectionData: Partial<SelectionData>) {
     this.tagDocumentCounts = selectionData?.selected_tags ?? null
     this.documentTypeDocumentCounts =
       selectionData?.selected_document_types ?? null
@@ -1176,8 +1182,6 @@ export class FilterEditorComponent
       selectionData?.selected_correspondents ?? null
     this.storagePathDocumentCounts =
       selectionData?.selected_storage_paths ?? null
-    this.customFieldDocumentCounts =
-      selectionData?.selected_custom_fields ?? null
   }
 
   rulesModified: boolean = false
@@ -1333,18 +1337,22 @@ export class FilterEditorComponent
 
   onTagsDropdownOpen() {
     this.tagSelectionModel.apply()
+    this.countsRequested.emit('tags')
   }
 
   onCorrespondentDropdownOpen() {
     this.correspondentSelectionModel.apply()
+    this.countsRequested.emit('correspondents')
   }
 
   onDocumentTypeDropdownOpen() {
     this.documentTypeSelectionModel.apply()
+    this.countsRequested.emit('document_types')
   }
 
   onStoragePathDropdownOpen() {
     this.storagePathSelectionModel.apply()
+    this.countsRequested.emit('storage_paths')
   }
 
   updateTextFilter(text, updateRules = true) {

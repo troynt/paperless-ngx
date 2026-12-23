@@ -1760,6 +1760,63 @@ class TestDocumentApi(DirectoriesMixin, ConsumeTaskMixin, APITestCase):
         self.assertEqual(selected_type["document_count"], 1)
         self.assertEqual(selected_storage_path["document_count"], 1)
 
+    def test_filter_counts(self) -> None:
+        tag = Tag.objects.create(name="match")
+        extra = Tag.objects.create(name="extra")
+        unused = Tag.objects.create(name="unused")
+        field = CustomField.objects.create(
+            name="reference",
+            data_type=CustomField.FieldDataType.STRING,
+        )
+        doc = DocumentFactory(
+            correspondent=Correspondent.objects.create(name="sender"),
+            storage_path=StoragePath.objects.create(name="path"),
+            document_type=DocumentType.objects.create(name="invoice"),
+        )
+        doc.tags.add(tag, extra)
+        CustomFieldInstance.objects.create(document=doc, field=field, value_text="x")
+        DocumentFactory().tags.add(tag)
+        DocumentFactory().tags.add(unused)
+        params = {"tags__id__in": f"{tag.pk},{extra.pk}", "page_size": 1}
+        for category, expected in (
+            ("tags", {tag.pk: 2, extra.pk: 1, unused.pk: 0}),
+            ("correspondents", {doc.correspondent_id: 1}),
+            ("storage_paths", {doc.storage_path_id: 1}),
+            ("document_types", {doc.document_type_id: 1}),
+            ("custom_fields", {field.pk: 1}),
+        ):
+            with self.subTest(field=category):
+                response = self.client.get(
+                    "/api/documents/filter_counts/",
+                    {**params, "field": category},
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertCountEqual(
+                    response.data,
+                    [
+                        {"id": pk, "document_count": count}
+                        for pk, count in expected.items()
+                    ],
+                )
+
+    def test_filter_counts_permissions_and_validation(self) -> None:
+        viewer = UserFactory()
+        grant_global(viewer, "view_document", "view_tag")
+        self.client.force_authenticate(viewer)
+        tag = Tag.objects.create(name="visible")
+        hidden = Tag.objects.create(name="private", owner=self.user)
+        DocumentFactory(owner=viewer).tags.add(tag, hidden)
+        DocumentFactory(owner=self.user).tags.add(tag)
+        url = "/api/documents/filter_counts/"
+        response = self.client.get(url, {"field": "tags"})
+        self.assertEqual(response.data, [{"id": tag.pk, "document_count": 1}])
+        self.assertEqual(self.client.get(url, {"field": "owner"}).status_code, 400)
+        self.assertEqual(self.client.get(url).status_code, 400)
+        self.assertEqual(
+            self.client.get(url, {"field": "correspondents"}).status_code,
+            403,
+        )
+
     def test_selection_data_document_counts_per_tag(self) -> None:
         """
         GIVEN:

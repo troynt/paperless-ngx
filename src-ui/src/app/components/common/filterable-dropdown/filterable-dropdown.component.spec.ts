@@ -100,6 +100,17 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
     expect(component.getUpdatedDocumentCount(items[1].id)).toBeUndefined() // coverate of optional chaining
   })
 
+  it('hides stale counts and waits for the selection before keyboard editing', () => {
+    component.selectionModel.items = [items[0]]
+    component.documentCounts = [{ id: items[0].id, document_count: 12 }]
+    component.editing = true
+    component.documentCounts = undefined
+    expect(component.getUpdatedDocumentCount(items[0].id)).toBeUndefined()
+    const toggle = jest.spyOn(component.selectionModel, 'toggle')
+    component.listFilterEnter()
+    expect(toggle).not.toHaveBeenCalled()
+  })
+
   it('should emit change when items selected', () => {
     component.selectionModel.items = items
     component.selectionModel = selectionModel
@@ -993,6 +1004,27 @@ describe('FilterableDropdownComponent & FilterableDropdownSelectionModel', () =>
     filterInput.dispatchEvent(new Event('input'))
     fixture.detectChanges()
     expect(fixture.nativeElement.textContent).toContain('Create "FooBar"')
+  })
+
+  it('waits for the bulk selection before allowing creation by click or Enter', () => {
+    component.editing = true
+    component.createRef = jest.fn(createModalRef)
+    component.filterText = 'New tag'
+    component.documentCounts = undefined
+    fixture.detectChanges()
+    const create: HTMLButtonElement = fixture.nativeElement.querySelector(
+      'button.list-group-item'
+    )
+    expect(create.disabled).toBe(true)
+    create.click()
+    component.listFilterEnter()
+    expect(component.createRef).not.toHaveBeenCalled()
+
+    component.documentCounts = []
+    fixture.detectChanges()
+    expect(create.disabled).toBe(false)
+    create.click()
+    expect(component.createRef).toHaveBeenCalledWith('New tag')
   })
 
   it('should exclude item and trigger change event', () => {

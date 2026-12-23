@@ -2174,6 +2174,17 @@ describe('FilterEditorComponent', () => {
 
   // The rest
 
+  it('requests only the opened filter and clears counts when the query changes', () => {
+    const requested = jest.spyOn(component.countsRequested, 'emit')
+    component.onTagsDropdownOpen()
+    expect(requested).toHaveBeenCalledTimes(1)
+    expect(requested).toHaveBeenCalledWith('tags')
+    component.selectionData = { selected_tags: [{ id: 22, document_count: 2 }] }
+    expect(component.tagDocumentCounts).toEqual([{ id: 22, document_count: 2 }])
+    component.selectionData = {}
+    expect(component.tagDocumentCounts).toBeNull()
+  })
+
   it('should support setting selection data', () => {
     component.selectionData = null
     component.selectionData = {
