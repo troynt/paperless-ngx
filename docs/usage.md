@@ -161,8 +161,9 @@ documents and rules. Move any children of a tag you are merging away first.
 
 #### Finding duplicates
 
-Open **Merge suggestions** on **Tags**, **Correspondents** or **Document types**
-and choose **Scan for duplicates**. The background job compares names across
+On **Tags**, **Correspondents** or **Document types**, select **Find duplicates**.
+In **Potential duplicates**, choose **Scan for duplicates**.
+The background job compares names across
 all pages, ignoring list filters. It checks for spelling differences using
 Levenshtein distance and common English plurals (except for correspondents).
 It only compares items with the same owner.

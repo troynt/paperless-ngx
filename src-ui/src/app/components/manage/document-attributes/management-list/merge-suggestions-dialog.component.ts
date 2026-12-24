@@ -18,9 +18,7 @@ import { ToastService } from 'src/app/services/toast.service'
   imports: [FormsModule],
   template: `
     <div class="modal-header">
-      <h5 class="modal-title" i18n>
-        Merge suggestions for {{ typeNamePlural }}
-      </h5>
+      <h5 class="modal-title" i18n>Potential duplicates</h5>
       <button
         class="btn-close"
         aria-label="Close"
@@ -30,8 +28,8 @@ import { ToastService } from 'src/app/services/toast.service'
     </div>
     <div class="modal-body">
       <p i18n>
-        Scan all eligible names, regardless of page filters. Nothing is merged
-        until you choose an item to keep and confirm.
+        Scan all eligible {{ typeNamePlural }}, regardless of page filters.
+        Nothing is merged until you choose an item to keep and confirm.
       </p>
       @if (aiEnabled()) {
         <div class="form-check mb-3">
@@ -156,7 +154,7 @@ export class MergeSuggestionsDialogComponent<
         error: (error) => {
           this.modal.dismiss()
           this.toast.showError(
-            $localize`Could not load merge suggestions.`,
+            $localize`Could not load potential duplicates.`,
             error
           )
         },
