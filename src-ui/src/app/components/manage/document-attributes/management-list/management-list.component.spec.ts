@@ -361,9 +361,7 @@ describe('ManagementListComponent', () => {
   })
 
   it('merges only the reviewed duplicates and retries without synonyms', () => {
-    jest
-      .spyOn(tagService, 'listAll')
-      .mockReturnValue(of({ count: 3, results: tags }))
+    const listAll = jest.spyOn(tagService, 'listAll')
     const merge = jest
       .spyOn(tagService, 'merge')
       .mockReturnValueOnce(
@@ -375,10 +373,12 @@ describe('ManagementListComponent', () => {
     component.selectAll()
     expect(component.canMerge).toBe(false)
     component.clearSelection()
+    component.data.set([{ ...tags[2], children: [tags[0], tags[1]] }, tags[1]])
     component.toggleSelected(tags[0])
     expect(component.canMerge).toBe(false)
     component.toggleSelected(tags[1])
     component.openMergeDialog()
+    expect(listAll).not.toHaveBeenCalled()
     const dialog: MergeMetadataDialogComponent = modal.componentInstance
     TestBed.tick()
     document
@@ -543,9 +543,10 @@ describe('ManagementListComponent', () => {
   })
 
   it('getSelectableIDs should return flat ids when not overridden', () => {
-    const ids = (
-      ManagementListComponent.prototype as any
-    ).getSelectableIDs.call({}, [{ id: 1 }, { id: 5 }] as any)
+    const ids = ManagementListComponent.prototype['getSelectableIDs']([
+      { id: 1 },
+      { id: 5 },
+    ])
     expect(ids).toEqual([1, 5])
   })
 

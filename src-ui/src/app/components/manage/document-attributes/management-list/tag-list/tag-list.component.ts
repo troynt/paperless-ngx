@@ -103,16 +103,17 @@ export class TagListComponent extends ManagementListComponent<Tag> {
     return data.filter((tag) => !tag.parent || !availableIds.has(tag.parent))
   }
 
-  protected override getSelectableIDs(tags: Tag[]): number[] {
-    const ids: number[] = []
-    for (const tag of tags.filter(Boolean)) {
-      if (tag.id != null) {
-        ids.push(tag.id)
-      }
-      if (Array.isArray(tag.children) && tag.children.length) {
-        ids.push(...this.getSelectableIDs(tag.children))
+  protected override getSelectableObjects(tags: Tag[]): Tag[] {
+    // A filtered page can include the same tag both directly and as a descendant.
+    const byId = new Map<number, Tag>()
+    const visit = (tag: Tag) => {
+      if (tag?.id == null || byId.has(tag.id)) return
+      byId.set(tag.id, tag)
+      if (Array.isArray(tag.children)) {
+        tag.children.forEach(visit)
       }
     }
-    return ids
+    tags.forEach(visit)
+    return Array.from(byId.values())
   }
 }

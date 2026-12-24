@@ -356,8 +356,12 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     return ownsAll
   }
 
+  protected getSelectableObjects(objects: T[]): T[] {
+    return objects
+  }
+
   protected getSelectableIDs(objects: T[]): number[] {
-    return objects.map((o) => o.id)
+    return this.getSelectableObjects(objects).map((o) => o.id)
   }
 
   private getBulkEditFilters(): { [key: string]: any } {
@@ -424,63 +428,48 @@ export abstract class ManagementListComponent<T extends MatchingModel>
 
   openMergeDialog() {
     if (!this.canMerge) return
-    const selected = new Set(this.selectedObjects)
-    this.service
-      .listAll()
-      .pipe(takeUntil(this.unsubscribeNotifier))
-      .subscribe({
-        next: ({ results }) => {
-          const items = results.filter((item) => selected.has(item.id))
-          if (
-            items.length !== selected.size ||
-            items.some(
-              (item) =>
-                !this.userCanDelete(item) || item.owner !== items[0].owner
+    const items = this.getSelectableObjects(this.data()).filter((item) =>
+      this.selectedObjects.has(item.id)
+    )
+    if (
+      items.length !== this.selectedObjects.size ||
+      items.some(
+        (item) => !this.userCanDelete(item) || item.owner !== items[0].owner
+      )
+    ) {
+      this.toastService.showError(
+        $localize`Select items you own with the same owner.`
+      )
+      return
+    }
+    const modal = this.modalService.open(MergeMetadataDialogComponent, {
+      backdrop: 'static',
+      keyboard: false,
+    })
+    const dialog: MergeMetadataDialogComponent = modal.componentInstance
+    dialog.selected = items
+    const selectedIds = items.map((item) => item.id)
+    dialog.confirmClicked.subscribe(() => {
+      dialog.saving.set(true)
+      this.service
+        .merge(dialog.target.id, selectedIds, dialog.keepSynonyms)
+        .subscribe({
+          next: () => {
+            modal.close()
+            this.reloadData()
+            this.toastService.showSuccess(
+              $localize`Merged into "${dialog.target.name}".`
             )
-          ) {
+          },
+          error: (error: HttpErrorResponse) => {
+            dialog.saving.set(false)
             this.toastService.showError(
-              $localize`Select items you own with the same owner.`
+              $localize`Could not merge the selected items.`,
+              error
             )
-            return
-          }
-          const modal = this.modalService.open(MergeMetadataDialogComponent, {
-            backdrop: 'static',
-            keyboard: false,
-          })
-          const dialog: MergeMetadataDialogComponent = modal.componentInstance
-          dialog.selected = items
-          dialog.confirmClicked.subscribe(() => {
-            dialog.saving.set(true)
-            this.service
-              .merge(
-                dialog.target.id,
-                Array.from(selected),
-                dialog.keepSynonyms
-              )
-              .subscribe({
-                next: () => {
-                  modal.close()
-                  this.reloadData()
-                  this.toastService.showSuccess(
-                    $localize`Merged into "${dialog.target.name}".`
-                  )
-                },
-                error: (error: HttpErrorResponse) => {
-                  dialog.saving.set(false)
-                  this.toastService.showError(
-                    $localize`Could not merge the selected items.`,
-                    error
-                  )
-                },
-              })
-          })
-        },
-        error: (error) =>
-          this.toastService.showError(
-            $localize`Could not load merge choices.`,
-            error
-          ),
-      })
+          },
+        })
+    })
   }
 
   setPermissions() {
