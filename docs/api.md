@@ -347,6 +347,25 @@ two distinct IDs, including the ID in the URL. For example, to merge tags
 `/api/tags/34/merge/`. Set `keep_synonyms` to `false` to delete the other
 items instead of retaining their names and IDs as synonyms.
 
+For each of these resources, `POST /api/tags/scan_duplicates/` (substitute
+the resource name as needed) starts a background scan and returns `202`.
+Send `{}` for local matching or `{"use_ai": true}` to opt into the configured
+AI provider for this scan only. AI must be enabled. The queue requires view,
+change and delete permissions on the metadata type.
+
+`GET /api/tags/merge_suggestions/` returns `status` (`idle`, `running`,
+`complete`, `ai_failed` or `failed`) and `results` for the requesting user.
+Each result contains a `key`, a `reason` and two `items` with `id` and `name`.
+Pass the key as `suggestion_key` with the reviewed pair in the normal merge
+request to reject stale matches. To dismiss without merging, send
+`{"key": "..."}` to `POST /api/tags/dismiss_merge_suggestion/`.
+
+`GET /api/tags/?document_count__lt=5` returns a flat, paginated list of tags
+with fewer than five visible, non-trashed documents. For filtered bulk deletion,
+pass the same positive integer in `filters.document_count__lt` to
+`POST /api/bulk_edit_objects/`. Children outside the selection are not deleted;
+move them or select them explicitly before deleting their parent.
+
 ## Document filter counts
 
 `GET /api/documents/filter_counts/?field=tags&query=invoice` returns counts

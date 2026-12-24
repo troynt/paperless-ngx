@@ -81,11 +81,15 @@ export class TagListComponent extends ManagementListComponent<Tag> {
   }
 
   override reloadData(extraParams: { [key: string]: any } = null) {
-    const params = this.nameFilter?.length
-      ? extraParams
-      : { ...extraParams, is_root: true }
+    const params =
+      this.countLimit != null
+        ? { ...extraParams, document_count__lt: this.countLimit }
+        : this.nameFilter?.length
+          ? extraParams
+          : { ...extraParams, is_root: true }
     super.reloadData(params, {
-      include_document_count: this.sortField() === 'document_count',
+      include_document_count:
+        this.countLimit != null || this.sortField() === 'document_count',
     })
   }
 
@@ -94,6 +98,7 @@ export class TagListComponent extends ManagementListComponent<Tag> {
   }
 
   filterData(data: Tag[]) {
+    if (this.countLimit != null) return data
     if (!this.nameFilter?.length) {
       return data.filter((tag) => !tag.parent)
     }

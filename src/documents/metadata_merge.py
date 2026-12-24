@@ -4,6 +4,9 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError
 
+from documents.merge_suggestions import check_merge_permissions
+from documents.merge_suggestions import pair_key
+from documents.merge_suggestions import pending_queue
 from documents.models import Correspondent
 from documents.models import Document
 from documents.models import DocumentType
@@ -85,12 +88,9 @@ def merge_metadata(
     selected_ids: list[int],
     *,
     keep_synonyms: bool,
+    suggestion_key: str | None = None,
 ) -> None:
-    name = model._meta.model_name
-    if not user.has_perms(
-        [f"documents.{action}_{name}" for action in ("view", "change", "delete")],
-    ):
-        raise PermissionDenied
+    check_merge_permissions(user, model)
     if target_id not in selected_ids:
         raise ValidationError(_("The item to keep must be one of the selected items."))
     if len(set(selected_ids)) != len(selected_ids):
@@ -104,6 +104,12 @@ def merge_metadata(
     ):
         raise PermissionDenied
     target = locked[target_id]
+    if suggestion_key:
+        queue = pending_queue(user, model, suggestion_key)
+        if len(locked) != 2 or pair_key(*locked.values()) != suggestion_key:
+            raise ValidationError(_("The suggested items have changed. Scan again."))
+        del queue.suggestions[suggestion_key]
+        queue.save(update_fields=["suggestions"])
     if any(item.owner_id != target.owner_id for item in locked.values()):
         raise ValidationError(_("Only items with the same owner can be merged."))
     if model is Tag and Tag.objects.filter(tn_parent_id__in=source_ids).exists():

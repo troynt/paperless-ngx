@@ -17,6 +17,17 @@ export interface OptionQuery {
   option_ids?: string
 }
 
+export interface MergeSuggestion {
+  key: string
+  reason: 'ai' | 'exact' | 'plural' | 'spelling'
+  items: { id: number; name: string }[]
+}
+
+export interface MergeQueue {
+  status: 'idle' | 'running' | 'complete' | 'failed' | 'ai_failed'
+  results: MergeSuggestion[]
+}
+
 export enum BulkEditObjectOperation {
   SetPermissions = 'set_permissions',
   Delete = 'delete',
@@ -71,11 +82,36 @@ export abstract class AbstractNameFilterService<
     return this.list(page, pageSize, sortField, sortReverse, params)
   }
 
-  merge(target: number, selectedIds: number[], keepSynonyms: boolean) {
+  getMergeSuggestions() {
+    return this.http.get<MergeQueue>(
+      this.getResourceUrl(null, 'merge_suggestions')
+    )
+  }
+
+  scanDuplicates(useAI: boolean) {
+    return this.http.post<void>(this.getResourceUrl(null, 'scan_duplicates'), {
+      use_ai: useAI,
+    })
+  }
+
+  dismissMergeSuggestion(key: string) {
+    return this.http.post<void>(
+      this.getResourceUrl(null, 'dismiss_merge_suggestion'),
+      { key }
+    )
+  }
+
+  merge(
+    target: number,
+    selectedIds: number[],
+    keepSynonyms: boolean,
+    suggestionKey?: string
+  ) {
     return this.http
       .post<void>(this.getResourceUrl(target, 'merge'), {
         selected_ids: selectedIds,
         keep_synonyms: keepSynonyms,
+        ...(suggestionKey && { suggestion_key: suggestionKey }),
       })
       .pipe(tap(() => this.clearCache()))
   }
@@ -94,12 +130,10 @@ export abstract class AbstractNameFilterService<
     }
     if (all) {
       params['all'] = true
-      if (filters) {
-        params['filters'] = filters
-      }
     } else {
       params['objects'] = objects
     }
+    if (filters) params['filters'] = filters
     if (operation === BulkEditObjectOperation.SetPermissions) {
       params['owner'] = permissions?.owner
       params['permissions'] = permissions?.set_permissions

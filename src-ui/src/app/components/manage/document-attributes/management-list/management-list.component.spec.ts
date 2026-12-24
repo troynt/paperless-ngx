@@ -4,7 +4,10 @@ import {
   provideHttpClient,
   withInterceptorsFromDi,
 } from '@angular/common/http'
-import { provideHttpClientTesting } from '@angular/common/http/testing'
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { By } from '@angular/platform-browser'
@@ -16,7 +19,7 @@ import {
   NgbModalRef,
   NgbPaginationModule,
 } from '@ng-bootstrap/ng-bootstrap'
-import { of, throwError } from 'rxjs'
+import { NEVER, of, throwError } from 'rxjs'
 import { routes } from 'src/app/app-routing.module'
 import { FILTER_HAS_TAGS_ALL } from 'src/app/data/filter-rule-type'
 import {
@@ -38,12 +41,14 @@ import { BulkEditObjectOperation } from 'src/app/services/rest/abstract-name-fil
 import { TagService } from 'src/app/services/rest/tag.service'
 import { SettingsService } from 'src/app/services/settings.service'
 import { ToastService } from 'src/app/services/toast.service'
+import { environment } from 'src/environments/environment'
 import { ConfirmDialogComponent } from '../../../common/confirm-dialog/confirm-dialog.component'
 import { EditDialogComponent } from '../../../common/edit-dialog/edit-dialog.component'
 import { PageHeaderComponent } from '../../../common/page-header/page-header.component'
 import { PermissionsDialogComponent } from '../../../common/permissions-dialog/permissions-dialog.component'
 import { ManagementListComponent } from './management-list.component'
 import { MergeMetadataDialogComponent } from './merge-metadata-dialog.component'
+import { MergeSuggestionsDialogComponent } from './merge-suggestions-dialog.component'
 import { TagListComponent } from './tag-list/tag-list.component'
 
 const tags: Tag[] = [
@@ -354,6 +359,127 @@ describe('ManagementListComponent', () => {
   it('areAllPageItemsSelected should return false when page has no selectable items', () => {
     component.data.set([])
     expect(component.areAllPageItemsSelected()).toBe(false)
+  })
+
+  it('scans with per-run AI consent and only merges after review', () => {
+    settingsService.set(SETTINGS_KEYS.AI_ENABLED, true)
+    const http = TestBed.inject(HttpTestingController)
+    http
+      .expectOne((req) => req.url.endsWith('/custom_fields/'))
+      .flush({
+        count: 0,
+        results: [],
+      })
+    const url = `${environment.apiBaseUrl}tags/`
+    const queue = `${url}merge_suggestions/`
+    const pair = {
+      key: 'pair',
+      reason: 'ai' as const,
+      items: [
+        { id: 10, name: 'Receipt' },
+        { id: 20, name: 'Proof of payment' },
+      ],
+    }
+    let modal: NgbModalRef
+    modalService.activeInstances.subscribe((m) => (modal = m[m.length - 1]))
+    component.openSuggestions()
+    TestBed.tick()
+    const dialog: MergeSuggestionsDialogComponent<Tag> = modal.componentInstance
+    http.expectOne(queue).flush({ status: 'idle', results: [] })
+    dialog.scan()
+    const local = http.expectOne(`${url}scan_duplicates/`)
+    expect(local.request.body).toEqual({ use_ai: false })
+    local.flush(null)
+    http.expectOne(queue).flush({ status: 'complete', results: [] })
+    dialog.useAI = true
+    dialog.scan()
+    const ai = http.expectOne(`${url}scan_duplicates/`)
+    expect(ai.request.body).toEqual({ use_ai: true })
+    expect(dialog.useAI).toBe(false)
+    ai.flush(null)
+    http.expectOne(queue).flush({ status: 'complete', results: [pair] })
+    TestBed.tick()
+    expect(document.body.textContent).toContain('Proof of payment')
+    dialog.review.emit(pair)
+    const merge: MergeMetadataDialogComponent = modal.componentInstance
+    expect(merge.selected).toEqual(pair.items)
+    http.expectNone(`${url}10/merge/`)
+    merge.target = pair.items[0]
+    merge.confirmClicked.emit()
+    const request = http.expectOne(`${url}10/merge/`)
+    expect(request.request.body).toEqual({
+      selected_ids: [10, 20],
+      keep_synonyms: true,
+      suggestion_key: 'pair',
+    })
+    request.flush(null)
+    http.expectOne(queue).flush({ status: 'complete', results: [] })
+    http.verify()
+    modalService.dismissAll()
+  })
+
+  it('rejects invalid thresholds and prevents selecting stale rows while reloading', () => {
+    const input: HTMLInputElement =
+      fixture.nativeElement.querySelector('#tagCountLimit')
+    input.value = '5'
+    input.dispatchEvent(new Event('input'))
+    component.selectAll()
+    expect(component.hasSelection).toBe(true)
+    input.value = '0'
+    input.dispatchEvent(new Event('input'))
+    expect(input.value).toBe('5')
+    expect(component.hasSelection).toBe(false)
+
+    jest.spyOn(tagService, 'listFiltered').mockReturnValueOnce(NEVER)
+    input.value = ''
+    input.dispatchEvent(new Event('input'))
+    expect(component.loading()).toBe(true)
+    expect(component.data()).toEqual([])
+    component.selectAll()
+    expect(component.hasSelection).toBe(false)
+  })
+
+  it('applies the tag count threshold to all pages and bulk deletion', () => {
+    const bulk = jest
+      .spyOn(tagService, 'bulk_edit_objects')
+      .mockReturnValue(of('OK'))
+    component.page.set(2)
+    component.selectAll()
+    component.filterByCount(5)
+    expect(component.page()).toBe(1)
+    expect(component.hasSelection).toBe(false)
+    expect(tagService.listFiltered).toHaveBeenLastCalledWith(
+      1,
+      25,
+      undefined,
+      undefined,
+      undefined,
+      true,
+      { document_count__lt: 5, include_document_count: true }
+    )
+    component.selectAll()
+    let modal: NgbModalRef
+    modalService.activeInstances.subscribe((m) => (modal = m[m.length - 1]))
+    component.delete()
+    modal.componentInstance.confirmClicked.emit(null)
+    expect(bulk).toHaveBeenCalledWith(
+      [],
+      BulkEditObjectOperation.Delete,
+      null,
+      null,
+      true,
+      { document_count__lt: 5 }
+    )
+    component.filterByCount(null)
+    expect(tagService.listFiltered).toHaveBeenLastCalledWith(
+      1,
+      25,
+      undefined,
+      undefined,
+      undefined,
+      true,
+      { is_root: true, include_document_count: false }
+    )
   })
 
   it('merges only the reviewed duplicates and retries without synonyms', () => {

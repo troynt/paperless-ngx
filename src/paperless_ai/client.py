@@ -1,11 +1,12 @@
-import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from typing import Final
+from typing import TypeVar
 
 import httpx
+from pydantic import BaseModel
 
 from paperless.models import LLMBackend
 
@@ -26,6 +27,7 @@ from paperless_ai.exceptions import LLMProviderError
 from paperless_ai.exceptions import LLMTimeoutError
 
 logger = logging.getLogger("paperless_ai.client")
+T = TypeVar("T", bound=BaseModel)
 
 # Document content and filenames come from user uploads and OCR output and are
 # untrusted. This system prompt establishes that boundary for all LLM calls so
@@ -125,6 +127,10 @@ class AIClient:
         *,
         allowed_candidate_ids: dict[str, set[int]] | None = None,
     ) -> ClassificationSuggestions:
+        parsed = self.structured_query(prompt, DocumentClassifierSchema)
+        return model_to_classification_suggestions(parsed, allowed_candidate_ids)
+
+    def structured_query(self, prompt: str, schema: type[T]) -> T:
         logger.debug(
             "Running LLM query against %s with model %s",
             self.settings.llm_backend,
@@ -137,19 +143,14 @@ class AIClient:
             with self._normalize_errors():
                 result = self.llm.chat(
                     [ChatMessage(role="user", content=prompt)],
-                    format=DocumentClassifierSchema.model_json_schema(),
+                    format=schema.model_json_schema(),
                     think=False,
                 )
-            logger.debug("LLM query result: %s", result)
-            parsed = DocumentClassifierSchema(**json.loads(result.message.content))
-            return model_to_classification_suggestions(
-                parsed,
-                allowed_candidate_ids,
-            )
+            return schema.model_validate_json(result.message.content)
 
         from llama_index.core.program.function_program import get_function_tool
 
-        tool = get_function_tool(DocumentClassifierSchema)
+        tool = get_function_tool(schema)
         user_msg = ChatMessage(
             role="user",
             content=f"{prompt}\n\n"
@@ -167,12 +168,9 @@ class AIClient:
                 result,
                 error_on_no_tool_call=True,
             )
-        logger.debug("LLM query result: %s", tool_calls)
-        parsed = DocumentClassifierSchema(**tool_calls[0].tool_kwargs)
-        return model_to_classification_suggestions(
-            parsed,
-            allowed_candidate_ids,
-        )
+        if not tool_calls:
+            raise LLMProviderError
+        return schema.model_validate(tool_calls[0].tool_kwargs)
 
     @contextmanager
     def _normalize_errors(self) -> Iterator[None]:
@@ -191,12 +189,13 @@ class AIClient:
         if self.settings.llm_backend == LLMBackend.OLLAMA:
             from ollama import ResponseError
 
-            return isinstance(exc, ResponseError)
+            return isinstance(exc, (ResponseError, ConnectionError))
 
         if self.settings.llm_backend == LLMBackend.OPENAI_LIKE:
+            from openai import APIConnectionError
             from openai import APIStatusError
 
-            return isinstance(exc, APIStatusError)
+            return isinstance(exc, (APIStatusError, APIConnectionError))
 
         return False
 
