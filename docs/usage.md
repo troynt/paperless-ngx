@@ -84,6 +84,8 @@ by title, ASN, and use advanced search syntax.
 
 Use **Previous** and **Next** to move through the list. For ordinary browsing,
 you can navigate or select individual rows before the total finishes loading.
+The total stays visible as you change pages, page size or sort order. Changing
+filters or refreshing the list after a document change updates the total.
 **Select all** needs the exact total. If counting fails, retry the count
 without reloading your results.
 

@@ -325,6 +325,7 @@ export class DocumentListViewService {
     if (this._activeSavedViewId !== (view?.id ?? null)) {
       this.cancelPending()
       this.navigation = undefined
+      this.initialized = false
     }
     this.rangeSelectionAnchorIndex = this.lastRangeSelectionToIndex = null
     if (view) {
@@ -402,24 +403,28 @@ export class DocumentListViewService {
     if (!paramsEmpty) newState = paramsToViewState(queryParams)
     if (newState == undefined) newState = this.defaultListViewState() // if nothing in local storage
 
-    // only reload if things have changed
-    if (
+    const state = this.activeListViewState
+    const refresh =
       !this.initialized ||
       paramsEmpty ||
-      this.activeListViewState.sortField !== newState.sortField ||
-      this.activeListViewState.sortReverse !== newState.sortReverse ||
-      this.activeListViewState.currentPage !== newState.currentPage ||
-      filterRulesDiffer(
-        this.activeListViewState.filterRules,
-        newState.filterRules
-      )
+      filterRulesDiffer(state.filterRules, newState.filterRules)
+    if (
+      refresh ||
+      state.sortField !== newState.sortField ||
+      state.sortReverse !== newState.sortReverse ||
+      state.currentPage !== newState.currentPage
     ) {
-      this.activeListViewState.filterRules = newState.filterRules
-      this.activeListViewState.sortField = newState.sortField
-      this.activeListViewState.sortReverse = newState.sortReverse
-      this.activeListViewState.currentPage = newState.currentPage
+      state.filterRules = newState.filterRules
+      state.sortField = newState.sortField
+      state.sortReverse = newState.sortReverse
+      state.currentPage = newState.currentPage
       this.markChanged()
-      this.reload(null, paramsEmpty) // update the params if there aren't any
+      if (refresh) {
+        this.reload(null, paramsEmpty)
+      } else {
+        // Browser back/forward changes the page without changing the result set.
+        this.loadPage(state.collectionSize, false)
+      }
     } else if (
       this.collectionSize == null &&
       !this.isReloading &&
@@ -542,7 +547,7 @@ export class DocumentListViewService {
 
           onRows?.(true)
           if (activeListViewState.collectionSize == null) {
-            this.loadTotal()
+            if (!this.totalError) this.loadTotal()
           } else {
             this.finishTotal()
           }
@@ -601,6 +606,7 @@ export class DocumentListViewService {
   }
 
   setFilterRules(filterRules: FilterRule[], resetPage: boolean = false) {
+    const filtersChanged = filterRulesDiffer(this.filterRules, filterRules)
     if (
       !isFullTextFilterRule(filterRules) &&
       this.activeListViewState.sortField == 'score'
@@ -612,8 +618,12 @@ export class DocumentListViewService {
       this.activeListViewState.currentPage = 1
     }
     this.markChanged()
-    this.reload()
-    this.reduceSelectionToFilter()
+    if (!this.initialized || filtersChanged) {
+      this.reload()
+      this.reduceSelectionToFilter()
+    } else {
+      this.loadPage()
+    }
     this.saveDocumentListView()
   }
 
@@ -823,8 +833,7 @@ export class DocumentListViewService {
   }
 
   quickFilter(filterRules: FilterRule[]) {
-    this._activeSavedViewId = null
-    this.markChanged()
+    this.activateSavedView(null)
     this.setFilterRules(filterRules)
     this.router.navigate(['documents'])
   }

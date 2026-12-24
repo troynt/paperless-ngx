@@ -169,6 +169,66 @@ describe('DocumentListViewService', () => {
     expect(list.collectionSize).toBe(6)
   })
 
+  it('reuses one total across paging, history and sorting until filters change', () => {
+    const list = documentListViewService
+    const url = `${environment.apiBaseUrl}documents/`
+    const flushPage = () =>
+      httpTestingController
+        .expectOne((r) => r.url === url)
+        .flush({ results: documents, has_next: true, next_cursor: 'next' })
+    const params = { sort: 'created', reverse: 1, page: 1 }
+    list.loadFromQueryParams(convertToParamMap(params))
+    flushPage()
+    const total = httpTestingController.expectOne(`${url}total/`)
+    list.loadFromQueryParams(convertToParamMap({ ...params, page: 2 }))
+    flushPage()
+    expect(total.cancelled).toBe(false)
+    total.flush(123)
+    list.currentPage++
+    flushPage()
+    list.loadFromQueryParams(convertToParamMap(params))
+    expect(list.collectionSize).toBe(123)
+    flushPage()
+    list.loadFromQueryParams(convertToParamMap({ ...params, sort: 'added' }))
+    flushPage()
+    list.pageSize = 25
+    flushPage()
+    list.setFilterRules([])
+    flushPage()
+    expect(list.collectionSize).toBe(123)
+    httpTestingController.expectNone(`${url}total/`)
+
+    list.loadFromQueryParams(convertToParamMap({ ...params, tags__id__all }))
+    expect(list.collectionSize).toBeNull()
+    flushPage()
+    httpTestingController.expectOne(`${url}total/?tags__id__all=9`).flush(0)
+    expect(list.collectionSize).toBe(0)
+  })
+
+  it('keeps a saved view total while paging but refreshes it on document changes', () => {
+    const list = documentListViewService
+    const url = `${environment.apiBaseUrl}documents/`
+    const countUrl = `${url}total/?tags__id__all=9`
+    list.activateSavedView(view)
+    list.reload()
+    httpTestingController
+      .expectOne((r) => r.url === url)
+      .flush({ results: documents, has_next: true, next_cursor: 'next' })
+    httpTestingController.expectOne(countUrl).flush(63)
+    list.currentPage++
+    httpTestingController
+      .expectOne((r) => r.params.get('cursor') === 'next')
+      .flush({ results: documents, has_previous: true })
+    expect(list.collectionSize).toBe(63)
+    httpTestingController.expectNone(countUrl)
+    list.reload(null, false)
+    httpTestingController
+      .expectOne((r) => r.url === url)
+      .flush({ results: documents, has_previous: true })
+    httpTestingController.expectOne(countUrl).flush(62)
+    expect(list.collectionSize).toBe(62)
+  })
+
   it('keeps rows usable on a count failure and enables select all after retry', () => {
     const list = documentListViewService
     const url = `${environment.apiBaseUrl}documents/`
@@ -189,6 +249,11 @@ describe('DocumentListViewService', () => {
     expect(list.documents).toEqual(documents)
     list.selectAll()
     expect(list.allSelected).toBe(false)
+    list.currentPage++
+    httpTestingController
+      .expectOne((r) => r.params.get('cursor') === 'next')
+      .flush({ results: documents, has_previous: true })
+    httpTestingController.expectNone(`${url}total/`)
     list.loadTotal()
     httpTestingController.expectOne(`${url}total/`).flush(84)
     expect(onTotal).toHaveBeenCalledTimes(1)
