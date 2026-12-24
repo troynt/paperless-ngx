@@ -63,6 +63,15 @@ class TestDocumentSearchApi(DirectoriesMixin, APITestCase):
         assert hit["id"] == doc.pk
         assert set(hit) == {"id", "__search_hit__"}
 
+    def test_browse_search_returns_preview_and_rank(self) -> None:
+        doc = DocumentFactory(title="Reminder", content="X" * 1000)
+        get_backend().add_or_update(doc)
+        response = self.client.get("/api/documents/?query=reminder&browse=true")
+        assert response.data["count"] == 1
+        (hit,) = response.data["results"]
+        assert hit["content"] == "X" * 550
+        assert hit["__search_hit__"]["rank"] == 1
+
     def test_note_highlights_require_view_note(self) -> None:
         user = UserFactory()
         grant_global(user, "view_document")

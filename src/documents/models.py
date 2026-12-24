@@ -465,6 +465,17 @@ class Document(SoftDeleteModel, ModelWithOwner):  # type: ignore[django-manager-
         verbose_name_plural = _("documents")
         indexes = [
             models.Index(fields=["owner", "created"]),
+            *[
+                models.Index(
+                    fields=[key, "id"],
+                    condition=models.Q(
+                        deleted_at__isnull=True,
+                        root_document__isnull=True,
+                    ),
+                    name=f"docs_live_{key}_id",
+                )
+                for key in ("created", "added", "modified")
+            ],
         ]
         constraints = [
             models.UniqueConstraint(

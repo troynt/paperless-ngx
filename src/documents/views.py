@@ -16,6 +16,7 @@ from inspect import signature
 from itertools import batched
 from pathlib import Path
 from time import mktime
+from time import perf_counter
 from time import sleep
 from typing import TYPE_CHECKING
 from typing import Any
@@ -110,6 +111,7 @@ from rest_framework.viewsets import ViewSet
 
 from documents import bulk_edit
 from documents import workflow_batches
+from documents.browsing import document_page
 from documents.bulk_download import ArchiveOnlyStrategy
 from documents.bulk_download import OriginalAndArchiveStrategy
 from documents.bulk_download import OriginalsOnlyStrategy
@@ -219,6 +221,7 @@ from documents.serialisers import CorrespondentSerializer
 from documents.serialisers import CustomFieldSerializer
 from documents.serialisers import DeleteDocumentsSerializer
 from documents.serialisers import DocumentBarcodeSerializer
+from documents.serialisers import DocumentBrowseSerializer
 from documents.serialisers import DocumentSelectionSerializer
 from documents.serialisers import DocumentSerializer
 from documents.serialisers import DocumentTypeSerializer
@@ -1199,6 +1202,11 @@ class DocumentViewSet(
         return fields_param.split(",") if fields_param else None
 
     def get_permission_object_ids(self, queryset):
+        if self.get_serializer_class() is DocumentBrowseSerializer:
+            user = self.request.user
+            if user.is_superuser:
+                return []
+            return [obj.pk for obj in queryset if obj.owner_id not in (None, user.pk)]
         fields = self._requested_fields()
         if fields is not None and {"permissions", "user_can_change"}.isdisjoint(fields):
             return []
@@ -1231,6 +1239,11 @@ class DocumentViewSet(
         )
         if self._needs_effective_content_annotation():
             queryset = annotate_effective_content(queryset)
+        if self.get_serializer_class() is DocumentBrowseSerializer:
+            return DocumentBrowseSerializer.with_related_fields(
+                queryset.annotate(note_total=Coalesce(note_count, 0)),
+                None,
+            )
         # Other actions may use relations independently of the response fields.
         fields = None
         if getattr(self, "action", None) in ("list", "retrieve"):
@@ -1241,17 +1254,21 @@ class DocumentViewSet(
         truncate_content = self.request.query_params.get("truncate_content", "False")
         kwargs.setdefault("context", self.get_serializer_context())
         kwargs.setdefault("fields", self._requested_fields())
-        kwargs.setdefault("truncate_content", truncate_content.lower() in ["true", "1"])
+        kwargs.setdefault(
+            "truncate_content",
+            truncate_content.lower() in ["true", "1"]
+            or (
+                self.action == "list"
+                and self.request.query_params.get("browse") == "true"
+            ),
+        )
         try:
             full_perms = get_boolean(
                 str(self.request.query_params.get("full_perms", "false")),
             )
         except ValueError:
             full_perms = False
-        kwargs.setdefault(
-            "full_perms",
-            full_perms,
-        )
+        kwargs.setdefault("full_perms", full_perms)
         return super().get_serializer(*args, **kwargs)
 
     @extend_schema(
@@ -2722,7 +2739,20 @@ class UnifiedSearchViewSet(DocumentViewSet):
             for pk in items.order_by().values_list("pk", flat=True)
         ]
 
+    @property
+    def inline_document_permissions(self) -> bool:
+        return self.action == "total" or self._browse()
+
+    def _browse(self):
+        return (
+            getattr(self, "action", None) == "list"
+            and self.request.query_params.get("browse") == "true"
+            and not self._is_search_request()
+        )
+
     def get_serializer_class(self):
+        if self._browse():
+            return DocumentBrowseSerializer
         if self._is_search_request():
             return SearchResultSerializer
         return DocumentSerializer
@@ -2747,7 +2777,32 @@ class UnifiedSearchViewSet(DocumentViewSet):
     def _is_search_request(self):
         return bool(self._get_active_search_params())
 
+    @extend_schema(responses={200: OpenApiTypes.INT})
+    @action(detail=False, methods=["get"], pagination_class=None)
+    def total(self, request):
+        """Exact total for a non-Tantivy list, with the same visibility and filters."""
+        if self._is_search_request():
+            raise ValidationError(
+                {"query": ["Search responses already include a total."]},
+            )
+        return Response(self.filter_queryset(self.get_queryset()).order_by().count())
+
     def list(self, request, *args, **kwargs):
+        if self._browse():
+            rows, navigation = document_page(
+                self.filter_queryset(self.get_queryset()),
+                request.query_params,
+                self.paginator.get_page_size(request),
+            )
+            self.page = rows
+            start = perf_counter()
+            data = self.get_serializer(rows, many=True).data
+            response = Response({"results": data, **navigation})
+            if "paperless.middleware.ServerTimingMiddleware" in settings.MIDDLEWARE:
+                response["Server-Timing"] = (
+                    f"serialize;dur={(perf_counter() - start) * 1000:.2f}"
+                )
+            return response
         if not self._is_search_request():
             return super().list(request)
 

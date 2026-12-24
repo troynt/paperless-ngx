@@ -416,6 +416,14 @@ details.
 
     Defaults to `false` which disables this feature.
 
+#### [`PAPERLESS_SERVER_TIMING=<bool>`](#PAPERLESS_SERVER_TIMING) {#PAPERLESS_SERVER_TIMING}
+
+: Defaults to `false`. Enable temporarily to expose `Server-Timing` on
+authenticated, non-streaming API responses. It reports application time,
+SQL execution time and query count, response bytes, and serialization time for
+document browsing. Timings overlap. No SQL or document text is included.
+See [Benchmarking document browsing](development.md#benchmarking-document-browsing).
+
 #### [`PAPERLESS_LOGGING_DIR=<path>`](#PAPERLESS_LOGGING_DIR) {#PAPERLESS_LOGGING_DIR}
 
 : This is where paperless will store log files.

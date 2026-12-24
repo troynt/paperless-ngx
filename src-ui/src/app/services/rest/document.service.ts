@@ -471,6 +471,12 @@ export class DocumentService extends AbstractPaperlessService<Document> {
     )
   }
 
+  getTotal(rules: FilterRule[]) {
+    return this.http.get<number>(this.getResourceUrl(null, 'total'), {
+      params: queryParamsFromFilterRules(rules),
+    })
+  }
+
   getFilterCounts(
     field: FilterCountField,
     rules: FilterRule[],

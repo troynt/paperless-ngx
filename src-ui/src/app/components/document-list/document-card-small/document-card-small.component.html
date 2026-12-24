@@ -38,11 +38,11 @@
       }
     </div>
 
-    @if (document() && displayFields().includes(DisplayField.NOTES) && notesEnabled && document().notes.length) {
+    @if (document() && displayFields().includes(DisplayField.NOTES) && notesEnabled && (document().note_count ?? document().notes?.length)) {
       <a (click)="clickOpen.emit()" routerLink="/documents/{{document().id}}/notes" class="document-card-notes py-2 px-1">
         <span class="badge rounded-pill bg-light border text-primary">
           <pngx-bs-icon width="1.2em" height="1.2em" class="ms-1 me-1" name="chat-left-text"></pngx-bs-icon>
-        {{document().notes.length}}</span>
+        {{document().note_count ?? document().notes?.length}}</span>
       </a>
     }
 

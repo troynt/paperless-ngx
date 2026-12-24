@@ -55,6 +55,7 @@ from documents.models import StoragePath
 from documents.models import Tag
 from documents.models import Workflow
 from documents.permissions import annotate_authorizing_fields
+from documents.permissions import filter_permitted_objects
 from documents.permissions import permitted_document_ids
 from documents.permissions import permitted_object_ids
 from documents.versioning import annotate_effective_content
@@ -1181,6 +1182,18 @@ class PermittedObjectsFilter(BaseFilterBackend):
             )
         model = queryset.model
         perm = self.perm_codename or f"view_{model._meta.model_name}"
+        # The active root list is already scoped. A second Document scan for
+        # id__in can turn an ordered LIMIT into a full hash join and sort.
+        if (
+            model is Document
+            and getattr(view, "inline_document_permissions", False) is True
+        ):
+            return filter_permitted_objects(
+                queryset,
+                request.user,
+                perm,
+                parent_field=self.parent_field,
+            )
         return queryset.filter(
             id__in=permitted_object_ids(
                 request.user,

@@ -6,6 +6,14 @@ export interface Results<T> {
   results: T[]
 }
 
+export interface BrowsePage<T> {
+  results: T[]
+  has_next: boolean
+  has_previous: boolean
+  next_cursor?: string
+  previous_cursor?: string
+}
+
 export interface SelectionDataItem {
   id: number
   document_count: number

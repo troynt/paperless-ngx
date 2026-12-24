@@ -106,6 +106,7 @@ from documents.versioning import has_prefetched_effective_content
 from documents.versioning import latest_version_content_prefetch
 from documents.versioning import sort_versions_newest_first
 from documents.versioning import version_metadata_prefetch
+from documents.versioning import with_preview
 from documents.zone_ocr import OCR_SUPPORTED_FIELD_TYPES
 from documents.zone_ocr import ZoneOcrSkipReason
 from documents.zone_ocr import field_key
@@ -1367,7 +1368,11 @@ class DocumentSerializer(
 
     def to_representation(self, instance):
         doc = super().to_representation(instance)
-        if "content" in self.fields and has_prefetched_effective_content(instance):
+        if (
+            "content" in self.fields
+            and not hasattr(instance, "preview")
+            and has_prefetched_effective_content(instance)
+        ):
             # Only resolve version-aware content when it's cheap: an SQL
             # annotation or a versions prefetch is already on the instance.
             # A caller that set up neither (e.g. TrashView, GlobalSearchView,
@@ -1529,6 +1534,45 @@ class DocumentSerializer(
         list_serializer_class = OwnedObjectListSerializer
 
 
+class DocumentBrowseSerializer(DocumentSerializer):
+    content = serializers.ReadOnlyField(source="preview")
+    note_count = SerializerMethodField()
+
+    class Meta(DocumentSerializer.Meta):
+        fields = (
+            "id",
+            "title",
+            "content",
+            "created",
+            "modified",
+            "added",
+            "correspondent",
+            "document_type",
+            "storage_path",
+            "tags",
+            "archive_serial_number",
+            "original_file_name",
+            "archived_file_name",
+            "owner",
+            "user_can_change",
+            "is_shared_by_requester",
+            "custom_fields",
+            "page_count",
+            "mime_type",
+            "note_count",
+        )
+
+    def get_note_count(self, obj) -> int:
+        return obj.note_total if self.can_view_notes else 0
+
+    @classmethod
+    def with_related_fields(cls, queryset, fields):
+        return super().with_related_fields(
+            with_preview(queryset),
+            set(cls.Meta.fields) - {"content"},
+        )
+
+
 class SearchResultListSerializer(serializers.ListSerializer[Document]):
     def to_representation(self, hits):
         document_ids = [hit["id"] for hit in hits]
@@ -1548,10 +1592,13 @@ class SearchResultSerializer(DocumentSerializer):
         """
         Return a dict that maps given document IDs to Document objects.
         """
-        documents = self.with_related_fields(
-            Document.objects.filter(id__in=ids),
-            self.fields.keys(),
-        )
+        fields = set(self.fields)
+        documents = Document.objects.filter(id__in=ids)
+        if self.truncate_content and "content" in fields:
+            fields.remove("content")
+            documents = with_preview(documents)
+            self.fields["content"] = serializers.ReadOnlyField(source="preview")
+        documents = self.with_related_fields(documents, fields)
         return {document.id: document for document in documents}
 
     def to_representation(self, hit):
