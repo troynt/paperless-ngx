@@ -143,9 +143,9 @@ workflows, [OCR templates](#ocr-templates) and more from the management sections
 
 #### Merging duplicates
 
-In **Tags**, **Correspondents**, or **Document types**, select the duplicates
-and click **Merge**. Choose the item to keep from the selection or search for
-another one, even on a different page. Review the names before confirming.
+In **Tags**, **Correspondents**, or **Document types**, select at least two
+items and click **Merge**. Choose one of the selected items to keep and
+review the names of the others before confirming.
 The merge updates existing documents (including those in the trash), saved
 view filters, workflows and mail rules. Only the chosen item's matching rules,
 permissions and other settings remain active.

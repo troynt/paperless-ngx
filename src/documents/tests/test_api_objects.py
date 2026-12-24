@@ -75,7 +75,7 @@ class TestApiObjects(DirectoriesMixin, APITestCase):
         ):
             response = self.client.post(
                 f"/api/tags/{self.tag2.pk}/merge/",
-                {"source_ids": [self.tag1.pk, self.tag3.pk]},
+                {"selected_ids": [self.tag1.pk, self.tag2.pk, self.tag3.pk]},
                 format="json",
             )
         assert response.status_code == 204
@@ -118,7 +118,7 @@ class TestApiObjects(DirectoriesMixin, APITestCase):
         ):
             self.client.post(
                 f"/api/correspondents/{self.c2.pk}/merge/",
-                {"source_ids": [self.c1.pk]},
+                {"selected_ids": [self.c1.pk, self.c2.pk]},
                 format="json",
             )
         doc.refresh_from_db()
@@ -133,7 +133,7 @@ class TestApiObjects(DirectoriesMixin, APITestCase):
         ):
             response = self.client.post(
                 f"/api/{resource}/{target.pk}/merge/",
-                {"source_ids": [old.pk], "keep_synonyms": keep},
+                {"selected_ids": [old.pk, target.pk], "keep_synonyms": keep},
                 format="json",
             )
             assert response.status_code == 204
@@ -148,27 +148,46 @@ class TestApiObjects(DirectoriesMixin, APITestCase):
         )
         response = self.client.post(
             f"/api/correspondents/{self.c3.pk}/merge/",
-            {"source_ids": [self.c2.pk]},
+            {"selected_ids": [self.c2.pk, self.c3.pk]},
             format="json",
         )
         assert response.status_code == 204
         assert Correspondent.resolve(self.c1.pk) == self.c3
 
+    def test_merge_rejects_target_outside_selection(self) -> None:
+        doc = DocumentFactory(correspondent=self.c1)
+        response = self.client.post(
+            f"/api/correspondents/{self.c3.pk}/merge/",
+            {"selected_ids": [self.c1.pk, self.c2.pk]},
+            format="json",
+        )
+        assert response.status_code == 400
+        doc.refresh_from_db()
+        assert doc.correspondent_id == self.c1.pk
+        assert Correspondent.objects.count() == 3
+
     def test_merge_refuses_invalid_selections_and_inaccessible_documents(self) -> None:
         self.tag3.tn_parent = self.tag1
         self.tag3.save()
         url = f"/api/tags/{self.tag2.pk}/merge/"
-        for ids in ([], [self.tag2.pk], [self.tag1.pk], [self.tag3.pk] * 2):
-            assert (
-                self.client.post(url, {"source_ids": ids}, format="json").status_code
-                == 400
-            )
+        for ids in (
+            [],
+            [self.tag2.pk],
+            [self.tag1.pk, self.tag2.pk],
+            [self.tag2.pk, self.tag3.pk, self.tag3.pk],
+        ):
+            response = self.client.post(url, {"selected_ids": ids}, format="json")
+            assert response.status_code == 400
         user = UserFactory()
         grant_global(user, "view_tag", "change_tag", "delete_tag", "change_document")
         self.client.force_authenticate(user)
         doc = DocumentFactory(owner=UserFactory())
         doc.tags.add(self.tag3)
-        response = self.client.post(url, {"source_ids": [self.tag3.pk]}, format="json")
+        response = self.client.post(
+            url,
+            {"selected_ids": [self.tag2.pk, self.tag3.pk]},
+            format="json",
+        )
         assert response.status_code == 403
         assert list(doc.tags.all()) == [self.tag3]
 

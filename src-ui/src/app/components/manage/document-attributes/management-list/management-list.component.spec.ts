@@ -278,92 +278,86 @@ describe('ManagementListComponent', () => {
     expect(component.page()).toEqual(1)
   })
 
-  it('should support toggle select page in vew', () => {
-    expect(component.selectedObjects.size).toEqual(0)
-    const selectPageSpy = jest.spyOn(component, 'selectPage')
-    const checkButton = fixture.debugElement.queryAll(
-      By.css('input.form-check-input')
-    )[0]
-    checkButton.nativeElement.dispatchEvent(new Event('change'))
-    checkButton.nativeElement.checked = true
-    checkButton.nativeElement.dispatchEvent(new Event('change'))
-    expect(selectPageSpy).toHaveBeenCalled()
-    expect(component.selectedObjects.size).toEqual(tags.length)
+  it('updates the page checkbox when the selectable rows change', () => {
+    const checkbox: HTMLInputElement =
+      fixture.nativeElement.querySelector('#all-objects')
+    checkbox.click()
+    fixture.detectChanges()
+    expect(component.selectedObjects().size).toBe(tags.length)
+    expect(checkbox.checked).toBe(true)
+
+    component.data.set([...tags, { id: 4, name: 'New tag' }])
+    fixture.detectChanges()
+    expect(checkbox.checked).toBe(false)
   })
 
-  it('selectNone should clear selection and reset toggle flag', () => {
-    component.selectedObjects = new Set([tags[0].id, tags[1].id])
-    component.togggleAll.set(true)
-
+  it('selectNone should clear the selection', () => {
+    component.selectAll()
     component.selectNone()
 
-    expect(component.selectedObjects.size).toBe(0)
-    expect(component.togggleAll()).toBe(false)
+    expect(component.hasSelection).toBe(false)
+    expect(component.areAllPageItemsSelected()).toBe(false)
   })
 
   it('selectPage should select current page items or clear selection', () => {
     component.selectPage()
-    expect(component.selectedObjects).toEqual(new Set(tags.map((t) => t.id)))
-    expect(component.togggleAll()).toBe(true)
+    expect(component.selectedObjects()).toEqual(new Set(tags.map((t) => t.id)))
+    expect(component.areAllPageItemsSelected()).toBe(true)
 
-    component.togggleAll.set(true)
     component.clearSelection()
-    expect(component.selectedObjects.size).toBe(0)
-    expect(component.togggleAll()).toBe(false)
+    expect(component.selectedObjects().size).toBe(0)
+    expect(component.areAllPageItemsSelected()).toBe(false)
   })
 
   it('selectAll should activate all-selection mode', () => {
     ;(tagService.listFiltered as jest.Mock).mockClear()
     component.collectionSize.set(tags.length)
+    component.displayCollectionSize.set(10)
 
     component.selectAll()
 
     expect(tagService.listFiltered).not.toHaveBeenCalled()
-    expect(component.selectedObjects).toEqual(new Set(tags.map((t) => t.id)))
-    expect((component as any).allSelectionActive).toBe(true)
+    expect(component.selectedObjects()).toEqual(new Set(tags.map((t) => t.id)))
     expect(component.hasSelection).toBe(true)
-    expect(component.selectedCount).toBe(tags.length)
-    expect(component.togggleAll()).toBe(true)
+    expect(component.selectedCount).toBe(10)
+    expect(component.areAllPageItemsSelected()).toBe(true)
+
+    component.toggleSelected(tags[0])
+    expect(component.selectedCount).toBe(tags.length - 1)
+    expect(component.areAllPageItemsSelected()).toBe(false)
   })
 
   it('selectAll should clear selection when collection size is zero', () => {
-    component.selectedObjects = new Set([1])
+    component.selectPage()
     component.collectionSize.set(0)
-    component.togggleAll.set(true)
 
     component.selectAll()
 
-    expect(component.selectedObjects.size).toBe(0)
-    expect(component.togggleAll()).toBe(false)
+    expect(component.selectedObjects().size).toBe(0)
+    expect(component.areAllPageItemsSelected()).toBe(false)
   })
 
   it('toggleSelected should toggle object selection and update toggle state', () => {
     component.toggleSelected(tags[0])
-    expect(component.selectedObjects.has(tags[0].id)).toBe(true)
-    expect(component.togggleAll()).toBe(false)
+    expect(component.selectedObjects().has(tags[0].id)).toBe(true)
+    expect(component.areAllPageItemsSelected()).toBe(false)
 
     component.toggleSelected(tags[1])
     component.toggleSelected(tags[2])
-    expect(component.togggleAll()).toBe(true)
+    expect(component.areAllPageItemsSelected()).toBe(true)
 
     component.toggleSelected(tags[1])
-    expect(component.selectedObjects.has(tags[1].id)).toBe(false)
-    expect(component.togggleAll()).toBe(false)
+    expect(component.selectedObjects().has(tags[1].id)).toBe(false)
+    expect(component.areAllPageItemsSelected()).toBe(false)
   })
 
   it('areAllPageItemsSelected should return false when page has no selectable items', () => {
     component.data.set([])
-    component.selectedObjects.clear()
-
-    expect((component as any).areAllPageItemsSelected()).toBe(false)
-
-    component.data.set(tags)
+    expect(component.areAllPageItemsSelected()).toBe(false)
   })
 
   it('merges only the reviewed duplicates and retries without synonyms', () => {
-    jest
-      .spyOn(tagService, 'listAll')
-      .mockReturnValue(of({ count: 3, results: tags }))
+    const listAll = jest.spyOn(tagService, 'listAll')
     const merge = jest
       .spyOn(tagService, 'merge')
       .mockReturnValueOnce(
@@ -375,18 +369,31 @@ describe('ManagementListComponent', () => {
     component.selectAll()
     expect(component.canMerge).toBe(false)
     component.clearSelection()
+    component.data.set([{ ...tags[2], children: [tags[0], tags[1]] }, tags[1]])
     component.toggleSelected(tags[0])
+    expect(component.canMerge).toBe(false)
     component.toggleSelected(tags[1])
     component.openMergeDialog()
+    expect(listAll).not.toHaveBeenCalled()
     const dialog: MergeMetadataDialogComponent = modal.componentInstance
-    dialog.target = tags[1]
+    TestBed.tick()
+    document
+      .getElementById('mergeTarget')
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    TestBed.tick()
+    const options = document.querySelectorAll<HTMLElement>('.ng-option')
+    expect(Array.from(options, (option) => option.textContent.trim())).toEqual([
+      tags[0].name,
+      tags[1].name,
+    ])
+    options[1].click()
     dialog.confirmClicked.emit()
-    expect(merge).toHaveBeenCalledWith(2, [1], true)
+    expect(merge).toHaveBeenCalledWith(2, [1, 2], true)
     expect(dialog.saving()).toBe(false)
     dialog.keepSynonyms = false
-    dialog.target = tags[2]
+    dialog.target = tags[0]
     dialog.confirmClicked.emit()
-    expect(merge).toHaveBeenLastCalledWith(3, [1, 2], false)
+    expect(merge).toHaveBeenLastCalledWith(1, [1, 2], false)
     expect(component.hasSelection).toBe(false)
   })
 
@@ -397,7 +404,7 @@ describe('ManagementListComponent', () => {
     component.toggleSelected(tags[2])
     component.toggleSelected(tags[2]) // uncheck, for coverage
     const selected = new Set([tags[0].id, tags[1].id])
-    expect(component.selectedObjects).toEqual(selected)
+    expect(component.selectedObjects()).toEqual(selected)
     let modal: NgbModalRef
     modalService.activeInstances.subscribe((m) => (modal = m[m.length - 1]))
     fixture.detectChanges()
@@ -458,7 +465,7 @@ describe('ManagementListComponent', () => {
     component.toggleSelected(tags[0])
     component.toggleSelected(tags[1])
     const selected = new Set([tags[0].id, tags[1].id])
-    expect(component.selectedObjects).toEqual(selected)
+    expect(component.selectedObjects()).toEqual(selected)
     let modal: NgbModalRef
     modalService.activeInstances.subscribe((m) => (modal = m[m.length - 1]))
     fixture.detectChanges()
@@ -529,13 +536,6 @@ describe('ManagementListComponent', () => {
     component['unfilteredData'].update((data) => [...data, childTag])
     const original = component.getOriginalObject({ id: 4 } as Tag)
     expect(original).toEqual(childTag)
-  })
-
-  it('getSelectableIDs should return flat ids when not overridden', () => {
-    const ids = (
-      ManagementListComponent.prototype as any
-    ).getSelectableIDs.call({}, [{ id: 1 }, { id: 5 }] as any)
-    expect(ids).toEqual([1, 5])
   })
 
   it('pageSize getter should return stored page size or default to 25', () => {

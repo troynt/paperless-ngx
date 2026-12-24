@@ -82,7 +82,7 @@ def merge_metadata(
     user,
     model,
     target_id: int,
-    source_ids: list[int],
+    selected_ids: list[int],
     *,
     keep_synonyms: bool,
 ) -> None:
@@ -91,12 +91,14 @@ def merge_metadata(
         [f"documents.{action}_{name}" for action in ("view", "change", "delete")],
     ):
         raise PermissionDenied
-    ids = [target_id, *source_ids]
-    if len(set(ids)) != len(ids):
+    if target_id not in selected_ids:
+        raise ValidationError(_("The item to keep must be one of the selected items."))
+    if len(set(selected_ids)) != len(selected_ids):
         raise ValidationError(_("Select distinct items to merge."))
-    items = model.objects.select_for_update().order_by("pk").filter(pk__in=ids)
+    source_ids = [pk for pk in selected_ids if pk != target_id]
+    items = model.objects.select_for_update().order_by("pk").filter(pk__in=selected_ids)
     locked = {item.pk: item for item in items}
-    if len(locked) != len(ids) or any(
+    if len(locked) != len(selected_ids) or any(
         item.owner_id not in (None, user.pk) and not user.is_superuser
         for item in locked.values()
     ):

@@ -532,9 +532,10 @@ class OwnedObjectListSerializer(serializers.ListSerializer[Any]):
 
 
 class MergeMetadataSerializer(serializers.Serializer):
-    source_ids = serializers.ListField(
+    selected_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
-        allow_empty=False,
+        min_length=2,
+        help_text="All selected item IDs, including the item to keep.",
     )
     keep_synonyms = serializers.BooleanField(default=True)
 

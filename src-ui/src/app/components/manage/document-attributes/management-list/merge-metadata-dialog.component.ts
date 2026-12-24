@@ -15,7 +15,7 @@ import { MatchingModel } from 'src/app/data/matching-model'
       <label for="mergeTarget" class="form-label" i18n>Item to keep</label>
       <ng-select
         labelForId="mergeTarget"
-        [items]="choices"
+        [items]="selected"
         bindLabel="name"
         [(ngModel)]="target"
         [disabled]="saving()"
@@ -82,7 +82,6 @@ export class MergeMetadataDialogComponent {
   readonly saving = signal(false)
   readonly confirmClicked = new EventEmitter<void>()
   selected: MatchingModel[] = []
-  choices: MatchingModel[] = []
   target: MatchingModel
   keepSynonyms = true
 

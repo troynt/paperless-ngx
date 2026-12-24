@@ -11,6 +11,18 @@ commonAbstractNameFilterPaperlessServiceTests(
   '&include_document_count=false'
 )
 
+it('sends the full merge selection separately from the target', () => {
+  const service = TestBed.inject(TagService)
+  const http = TestBed.inject(HttpTestingController)
+  service.merge(2, [1, 2], false).subscribe()
+  const req = http.expectOne(`${environment.apiBaseUrl}tags/2/merge/`)
+  expect(req.request.body).toEqual({
+    selected_ids: [1, 2],
+    keep_synonyms: false,
+  })
+  req.flush(null)
+})
+
 it('merges count batches for large trees without requesting duplicate IDs', async () => {
   const service = TestBed.inject(TagService)
   const http = TestBed.inject(HttpTestingController)

@@ -167,10 +167,10 @@ describe('TagListComponent', () => {
     component.data.set([parent as any])
     component.selectPage()
 
-    expect(component.selectedObjects.has(10)).toBe(true)
-    expect(component.selectedObjects.has(11)).toBe(true)
+    expect(component.selectedObjects().has(10)).toBe(true)
+    expect(component.selectedObjects().has(11)).toBe(true)
 
     component.clearSelection()
-    expect(component.selectedObjects.size).toBe(0)
+    expect(component.selectedObjects().size).toBe(0)
   })
 })
