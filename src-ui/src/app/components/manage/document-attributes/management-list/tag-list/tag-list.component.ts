@@ -1,5 +1,5 @@
 import { NgClass, NgTemplateOutlet } from '@angular/common'
-import { Component, effect, inject, signal } from '@angular/core'
+import { Component, computed, effect, inject, signal } from '@angular/core'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { RouterModule } from '@angular/router'
 import {
@@ -47,7 +47,7 @@ export class TagListComponent extends ManagementListComponent<Tag> {
       }
       this.counts.set({})
       const request = tagService
-        .getDocumentCounts(this.getSelectableIDs(tags))
+        .getDocumentCounts(this.selectableIds())
         .subscribe({
           next: (counts) => this.counts.set(counts),
           error: (error) =>
@@ -103,17 +103,15 @@ export class TagListComponent extends ManagementListComponent<Tag> {
     return data.filter((tag) => !tag.parent || !availableIds.has(tag.parent))
   }
 
-  protected override getSelectableObjects(tags: Tag[]): Tag[] {
+  protected override readonly selectableObjects = computed(() => {
     // A filtered page can include the same tag both directly and as a descendant.
     const byId = new Map<number, Tag>()
     const visit = (tag: Tag) => {
       if (tag?.id == null || byId.has(tag.id)) return
       byId.set(tag.id, tag)
-      if (Array.isArray(tag.children)) {
-        tag.children.forEach(visit)
-      }
+      tag.children?.forEach(visit)
     }
-    tags.forEach(visit)
+    this.data().forEach(visit)
     return Array.from(byId.values())
-  }
+  })
 }

@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http'
 import {
+  computed,
   Directive,
   inject,
   OnDestroy,
@@ -90,6 +91,10 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   @ViewChildren(SortableDirective) headers: QueryList<SortableDirective>
 
   readonly data = signal<T[]>([])
+  protected readonly selectableObjects = this.data.asReadonly()
+  protected readonly selectableIds = computed(() =>
+    this.selectableObjects().map((item) => item.id)
+  )
   private readonly unfilteredData = signal<T[]>([])
   private currentExtraParams: { [key: string]: any } = null
   private allSelectionActive = false
@@ -356,14 +361,6 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     return ownsAll
   }
 
-  protected getSelectableObjects(objects: T[]): T[] {
-    return objects
-  }
-
-  protected getSelectableIDs(objects: T[]): number[] {
-    return this.getSelectableObjects(objects).map((o) => o.id)
-  }
-
   private getBulkEditFilters(): { [key: string]: any } {
     const filters = { ...this.currentExtraParams }
     if (this._nameFilter?.length) {
@@ -384,7 +381,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
 
   selectPage() {
     this.allSelectionActive = false
-    this.selectedObjects = new Set(this.getSelectableIDs(this.data()))
+    this.selectedObjects = new Set(this.selectableIds())
     this.togggleAll.set(this.areAllPageItemsSelected())
   }
 
@@ -395,7 +392,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     }
 
     this.allSelectionActive = true
-    this.selectedObjects = new Set(this.getSelectableIDs(this.data()))
+    this.selectedObjects = new Set(this.selectableIds())
     this.togggleAll.set(this.areAllPageItemsSelected())
   }
 
@@ -413,7 +410,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     if (this.allSelectionActive) {
       return this.data().length > 0
     }
-    const ids = this.getSelectableIDs(this.data())
+    const ids = this.selectableIds()
     return ids.length > 0 && ids.every((id) => this.selectedObjects.has(id))
   }
 
@@ -428,7 +425,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
 
   openMergeDialog() {
     if (!this.canMerge) return
-    const items = this.getSelectableObjects(this.data()).filter((item) =>
+    const items = this.selectableObjects().filter((item) =>
       this.selectedObjects.has(item.id)
     )
     if (

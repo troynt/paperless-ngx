@@ -38,6 +38,19 @@ describe('CorrespondentListComponent', () => {
 
   // Tests are included in management-list.component.spec.ts
 
+  it('selects only the correspondents on the current page', () => {
+    const list = TestBed.createComponent(
+      CorrespondentListComponent
+    ).componentInstance
+    list.data.set([{ id: 1 }, { id: 5 }])
+    list.selectPage()
+    expect(list.selectedObjects).toEqual(new Set([1, 5]))
+
+    list.data.set([{ id: 7 }])
+    list.selectPage()
+    expect(list.selectedObjects).toEqual(new Set([7]))
+  })
+
   it('should use correct delete message', () => {
     jest.spyOn(correspondentsService, 'listFiltered').mockReturnValue(
       of({

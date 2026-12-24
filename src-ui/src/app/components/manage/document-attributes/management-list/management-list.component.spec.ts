@@ -542,14 +542,6 @@ describe('ManagementListComponent', () => {
     expect(original).toEqual(childTag)
   })
 
-  it('getSelectableIDs should return flat ids when not overridden', () => {
-    const ids = ManagementListComponent.prototype['getSelectableIDs']([
-      { id: 1 },
-      { id: 5 },
-    ])
-    expect(ids).toEqual([1, 5])
-  })
-
   it('pageSize getter should return stored page size or default to 25', () => {
     jest.spyOn(settingsService, 'get').mockReturnValue({ tags: 50 })
     component.typeNamePlural = 'tags'
