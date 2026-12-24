@@ -33,7 +33,7 @@
       <tr>
         <th>
           <div class="form-check m-0 ms-2 me-n2">
-            <input type="checkbox" class="form-check-input" id="all-objects" [ngModel]="togggleAll()" [disabled]="data().length === 0" (change)="$event.target.checked ? selectPage() : clearSelection(); $event.stopPropagation();">
+            <input type="checkbox" class="form-check-input" id="all-objects" [checked]="areAllPageItemsSelected()" [disabled]="data().length === 0" (change)="$event.target.checked ? selectPage() : clearSelection(); $event.stopPropagation();">
             <label class="form-check-label" for="all-objects"></label>
           </div>
         </th>
@@ -82,7 +82,7 @@
   <tr (click)="toggleSelected(object); $event.stopPropagation();" class="data-row fade" [class.show]="show()">
     <td>
       <div class="form-check m-0 ms-2 me-n2">
-        <input type="checkbox" class="form-check-input" id="{{typeName}}{{object.id}}" [checked]="selectedObjects.has(object.id)" (click)="toggleSelected(object); $event.stopPropagation();">
+        <input type="checkbox" class="form-check-input" id="{{typeName}}{{object.id}}" [checked]="selectedObjects().has(object.id)" (click)="toggleSelected(object); $event.stopPropagation();">
         <label class="form-check-label" for="{{typeName}}{{object.id}}"></label>
       </div>
     </td>

@@ -97,7 +97,6 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   )
   private readonly unfilteredData = signal<T[]>([])
   private currentExtraParams: { [key: string]: any } = null
-  private allSelectionActive = false
 
   readonly page = signal(1)
 
@@ -111,17 +110,24 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   protected unsubscribeNotifier: Subject<any> = new Subject()
   protected _nameFilter: string
 
-  public selectedObjects: Set<number> = new Set()
-  readonly togggleAll = signal(false)
+  private readonly allSelectionActive = signal(false)
+  readonly selectedObjects = signal<ReadonlySet<number>>(new Set())
+  readonly areAllPageItemsSelected = computed(() => {
+    const ids = this.selectableIds()
+    if (!ids.length) return false
+    if (this.allSelectionActive()) return true
+    const selected = this.selectedObjects()
+    return ids.every((id) => selected.has(id))
+  })
 
   public get hasSelection(): boolean {
-    return this.selectedObjects.size > 0 || this.allSelectionActive
+    return this.selectedObjects().size > 0 || this.allSelectionActive()
   }
 
   public get selectedCount(): number {
-    return this.allSelectionActive
+    return this.allSelectionActive()
       ? this.displayCollectionSize()
-      : this.selectedObjects.size
+      : this.selectedObjects().size
   }
 
   ngOnInit(): void {
@@ -354,7 +360,8 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     if (!this.permissionsService.currentUserCan(action, this.permissionType))
       return false
     let ownsAll: boolean = true
-    const objects = this.data().filter((o) => this.selectedObjects.has(o.id))
+    const selected = this.selectedObjects()
+    const objects = this.data().filter((o) => selected.has(o.id))
     ownsAll = objects.every((o) =>
       this.permissionsService.currentUserOwnsObject(o)
     )
@@ -370,9 +377,8 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   }
 
   clearSelection() {
-    this.allSelectionActive = false
-    this.togggleAll.set(false)
-    this.selectedObjects.clear()
+    this.allSelectionActive.set(false)
+    this.selectedObjects.set(new Set())
   }
 
   selectNone() {
@@ -380,9 +386,8 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   }
 
   selectPage() {
-    this.allSelectionActive = false
-    this.selectedObjects = new Set(this.selectableIds())
-    this.togggleAll.set(this.areAllPageItemsSelected())
+    this.allSelectionActive.set(false)
+    this.selectedObjects.set(new Set(this.selectableIds()))
   }
 
   selectAll() {
@@ -391,33 +396,21 @@ export abstract class ManagementListComponent<T extends MatchingModel>
       return
     }
 
-    this.allSelectionActive = true
-    this.selectedObjects = new Set(this.selectableIds())
-    this.togggleAll.set(this.areAllPageItemsSelected())
+    this.allSelectionActive.set(true)
+    this.selectedObjects.set(new Set(this.selectableIds()))
   }
 
-  toggleSelected(object) {
-    if (this.allSelectionActive) {
-      this.allSelectionActive = false
-    }
-    this.selectedObjects.has(object.id)
-      ? this.selectedObjects.delete(object.id)
-      : this.selectedObjects.add(object.id)
-    this.togggleAll.set(this.areAllPageItemsSelected())
-  }
-
-  protected areAllPageItemsSelected(): boolean {
-    if (this.allSelectionActive) {
-      return this.data().length > 0
-    }
-    const ids = this.selectableIds()
-    return ids.length > 0 && ids.every((id) => this.selectedObjects.has(id))
+  toggleSelected(object: T) {
+    this.allSelectionActive.set(false)
+    const selected = new Set(this.selectedObjects())
+    if (!selected.delete(object.id)) selected.add(object.id)
+    this.selectedObjects.set(selected)
   }
 
   get canMerge(): boolean {
     return (
-      !this.allSelectionActive &&
-      this.selectedObjects.size >= 2 &&
+      !this.allSelectionActive() &&
+      this.selectedObjects().size >= 2 &&
       this.userCanBulkEdit(PermissionAction.Change) &&
       this.userCanBulkEdit(PermissionAction.Delete)
     )
@@ -425,11 +418,12 @@ export abstract class ManagementListComponent<T extends MatchingModel>
 
   openMergeDialog() {
     if (!this.canMerge) return
+    const selected = this.selectedObjects()
     const items = this.selectableObjects().filter((item) =>
-      this.selectedObjects.has(item.id)
+      selected.has(item.id)
     )
     if (
-      items.length !== this.selectedObjects.size ||
+      items.length !== selected.size ||
       items.some(
         (item) => !this.userCanDelete(item) || item.owner !== items[0].owner
       )
@@ -476,14 +470,15 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     modal.componentInstance.confirmClicked.subscribe(
       ({ permissions, merge }) => {
         modal.componentInstance.buttonsEnabled.set(false)
+        const all = this.allSelectionActive()
         this.service
           .bulk_edit_objects(
-            this.allSelectionActive ? [] : Array.from(this.selectedObjects),
+            all ? [] : Array.from(this.selectedObjects()),
             BulkEditObjectOperation.SetPermissions,
             permissions,
             merge,
-            this.allSelectionActive,
-            this.allSelectionActive ? this.getBulkEditFilters() : null
+            all,
+            all ? this.getBulkEditFilters() : null
           )
           .subscribe({
             next: () => {
@@ -516,14 +511,15 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     modal.componentInstance.btnCaption = $localize`Proceed`
     modal.componentInstance.confirmClicked.subscribe(() => {
       modal.componentInstance.buttonsEnabled.set(false)
+      const all = this.allSelectionActive()
       this.service
         .bulk_edit_objects(
-          this.allSelectionActive ? [] : Array.from(this.selectedObjects),
+          all ? [] : Array.from(this.selectedObjects()),
           BulkEditObjectOperation.Delete,
           null,
           null,
-          this.allSelectionActive,
-          this.allSelectionActive ? this.getBulkEditFilters() : null
+          all,
+          all ? this.getBulkEditFilters() : null
         )
         .subscribe({
           next: () => {

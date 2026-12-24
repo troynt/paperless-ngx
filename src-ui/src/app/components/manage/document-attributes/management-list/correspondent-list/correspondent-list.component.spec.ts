@@ -44,11 +44,11 @@ describe('CorrespondentListComponent', () => {
     ).componentInstance
     list.data.set([{ id: 1 }, { id: 5 }])
     list.selectPage()
-    expect(list.selectedObjects).toEqual(new Set([1, 5]))
+    expect(list.selectedObjects()).toEqual(new Set([1, 5]))
 
     list.data.set([{ id: 7 }])
     list.selectPage()
-    expect(list.selectedObjects).toEqual(new Set([7]))
+    expect(list.selectedObjects()).toEqual(new Set([7]))
   })
 
   it('should use correct delete message', () => {
