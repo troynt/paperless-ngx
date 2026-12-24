@@ -454,7 +454,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
             this.service
               .merge(
                 dialog.target.id,
-                dialog.sources.map((item) => item.id),
+                Array.from(selected),
                 dialog.keepSynonyms
               )
               .subscribe({

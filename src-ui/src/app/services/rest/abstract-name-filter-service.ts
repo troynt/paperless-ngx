@@ -71,10 +71,10 @@ export abstract class AbstractNameFilterService<
     return this.list(page, pageSize, sortField, sortReverse, params)
   }
 
-  merge(target: number, sources: number[], keepSynonyms: boolean) {
+  merge(target: number, selectedIds: number[], keepSynonyms: boolean) {
     return this.http
       .post<void>(this.getResourceUrl(target, 'merge'), {
-        source_ids: sources,
+        selected_ids: selectedIds,
         keep_synonyms: keepSynonyms,
       })
       .pipe(tap(() => this.clearCache()))

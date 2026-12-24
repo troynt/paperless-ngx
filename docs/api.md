@@ -337,6 +337,16 @@ in `If-None-Match` on a repeat request. The server checks visibility and
 rebuilds the bounded representation before returning `304 Not Modified`.
 This saves transfer bytes, not the database work of checking for changes.
 
+## Merging duplicate metadata
+
+`POST /api/tags/{id}/merge/`, `/api/correspondents/{id}/merge/` and
+`/api/document_types/{id}/merge/` keep the item identified by `{id}`.
+Send `selected_ids` instead of `source_ids`. The list must contain at least
+two distinct IDs, including the ID in the URL. For example, to merge tags
+12 and 34 into tag 34, post `{"selected_ids": [12, 34]}` to
+`/api/tags/34/merge/`. Set `keep_synonyms` to `false` to delete the other
+items instead of retaining their names and IDs as synonyms.
+
 ## Document filter counts
 
 `GET /api/documents/filter_counts/?field=tags&query=invoice` returns counts

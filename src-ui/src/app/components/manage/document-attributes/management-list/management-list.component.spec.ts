@@ -392,12 +392,12 @@ describe('ManagementListComponent', () => {
     ])
     options[1].click()
     dialog.confirmClicked.emit()
-    expect(merge).toHaveBeenCalledWith(2, [1], true)
+    expect(merge).toHaveBeenCalledWith(2, [1, 2], true)
     expect(dialog.saving()).toBe(false)
     dialog.keepSynonyms = false
     dialog.target = tags[0]
     dialog.confirmClicked.emit()
-    expect(merge).toHaveBeenLastCalledWith(1, [2], false)
+    expect(merge).toHaveBeenLastCalledWith(1, [1, 2], false)
     expect(component.hasSelection).toBe(false)
   })
 
