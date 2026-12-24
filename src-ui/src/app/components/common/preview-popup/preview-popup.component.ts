@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http'
 import {
   Component,
+  computed,
   inject,
   Input,
   OnDestroy,
@@ -63,9 +64,13 @@ export class PreviewPopupComponent implements OnDestroy {
 
   unsubscribeNotifier: Subject<any> = new Subject()
 
-  readonly error = signal(false)
-
-  readonly requiresPassword = signal(false)
+  private readonly previewState = signal<
+    'preview' | 'failed' | 'password-required'
+  >('preview')
+  readonly error = computed(() => this.previewState() === 'failed')
+  readonly requiresPassword = computed(
+    () => this.previewState() === 'password-required'
+  )
 
   readonly previewText = signal<string>(null)
 
@@ -104,6 +109,9 @@ export class PreviewPopupComponent implements OnDestroy {
   }
 
   init() {
+    this.unsubscribeNotifier.next(this)
+    this.previewState.set('preview')
+    this.previewText.set(null)
     if (this.document.mime_type?.includes('text')) {
       this.http
         .get(this.previewUrl, { responseType: 'text' })
@@ -112,19 +120,20 @@ export class PreviewPopupComponent implements OnDestroy {
           next: (res) => {
             this.previewText.set(res.toString())
           },
-          error: (err) => {
-            this.error.set(err)
-          },
+          error: () => this.previewState.set('failed'),
         })
     }
   }
 
-  onError(event: any) {
-    if (event.name == 'PasswordException') {
-      this.requiresPassword.set(true)
-    } else {
-      this.error.set(true)
-    }
+  onError(event: unknown) {
+    this.previewState.set(
+      typeof event === 'object' &&
+        event !== null &&
+        'name' in event &&
+        event.name === 'PasswordException'
+        ? 'password-required'
+        : 'failed'
+    )
   }
 
   mouseEnterPreview() {

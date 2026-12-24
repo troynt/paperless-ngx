@@ -890,11 +890,16 @@ TRACKED_TASKS: dict[str, PaperlessTask.TaskType] = {
     BULK_OPERATION_TASK_NAME: PaperlessTask.TaskType.BULK_UPDATE,
 }
 
-_CELERY_STATE_TO_STATUS: dict[str, PaperlessTask.Status] = {
-    "SUCCESS": PaperlessTask.Status.SUCCESS,
-    "FAILURE": PaperlessTask.Status.FAILURE,
-    "REVOKED": PaperlessTask.Status.REVOKED,
-}
+
+def _postrun_status(state: str | None, result: object) -> PaperlessTask.Status | None:
+    # Failure has its own signal; RETRY keeps the task open under the same ID.
+    if state not in {"SUCCESS", "REVOKED"}:
+        return None
+    if isinstance(result, dict) and "duplicate_of" in result:
+        return PaperlessTask.Status.FAILURE
+    if state == "REVOKED":
+        return PaperlessTask.Status.REVOKED
+    return PaperlessTask.Status.SUCCESS
 
 
 def _extract_input_data(
@@ -1113,8 +1118,8 @@ def task_postrun_handler(
     try:
         close_old_connections()
 
-        new_status = _CELERY_STATE_TO_STATUS.get(state, PaperlessTask.Status.FAILURE)
-        if new_status == PaperlessTask.Status.FAILURE:
+        new_status = _postrun_status(state, retval)
+        if new_status is None:
             return
 
         now = timezone.now()
@@ -1141,9 +1146,6 @@ def task_postrun_handler(
         if isinstance(retval, dict):
             task_instance.result_data = retval
             changed_fields.append("result_data")
-            if "duplicate_of" in retval:
-                task_instance.status = PaperlessTask.Status.FAILURE
-                changed_fields.append("status")
 
         task_instance.save(update_fields=changed_fields)
         if task and task.name == BULK_OPERATION_TASK_NAME:

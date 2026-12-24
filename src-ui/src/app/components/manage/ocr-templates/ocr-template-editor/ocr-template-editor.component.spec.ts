@@ -4,8 +4,8 @@ import { ElementRef } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { By } from '@angular/platform-browser'
 import { NgbActiveModal, NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { of, Subject, throwError } from 'rxjs'
+import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { PermissionsFormComponent } from 'src/app/components/common/input/permissions/permissions-form/permissions-form.component'
 import { CustomField, CustomFieldDataType } from 'src/app/data/custom-field'
 import { Document } from 'src/app/data/document'
@@ -124,7 +124,7 @@ describe('OcrTemplateEditorComponent', () => {
     })
     component.imageRef = new ElementRef(image)
     component.overlayRef = new ElementRef(overlay)
-    component.pageLoaded.set(true)
+    component.onImageLoad()
   }
 
   function fieldDialog() {
@@ -226,7 +226,7 @@ describe('OcrTemplateEditorComponent', () => {
     expect(component.previewPage).toBe(1)
     expect(component.previewPageDisplay).toBe(2)
     expect(component.pageImageUrl).toContain('/5/2/')
-    component.pageLoaded.set(true)
+    prepareOverlay()
     component.goToPage(1)
     expect(component.pageLoaded()).toBe(true)
     component.goToPage(Infinity)
@@ -268,7 +268,7 @@ describe('OcrTemplateEditorComponent', () => {
     expect(
       pageInput.parentElement.querySelector('.input-group-text')
     ).toBeNull()
-    component.pageLoaded.set(true)
+    prepareOverlay()
     component.previewPageDisplay = 2
     expect(component.previewPage).toBe(1)
   })
@@ -315,10 +315,12 @@ describe('OcrTemplateEditorComponent', () => {
       new MouseEvent('pointerdown', { button: 2 }) as PointerEvent
     )
     expect(component.drawingRect()).toBeNull()
-    component.pageLoaded.set(false)
+    component.onImageError()
+    expect(component.pageLoaded()).toBe(false)
     component.onOverlayPointerDown(pointer(100, 100))
     expect(component.drawingRect()).toBeNull()
-    component.pageLoaded.set(true)
+    component.onImageLoad()
+    expect(component.pageFailed()).toBe(false)
     component.saving.set(true)
     component.onOverlayPointerDown(pointer(100, 100))
     expect(component.drawingRect()).toBeNull()

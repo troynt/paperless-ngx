@@ -173,6 +173,24 @@ describe('ChatComponent', () => {
     expect(component.loading()).toBe(false)
   })
 
+  it('keeps a second draft intact while waiting for or revealing a response', () => {
+    component.input.set('First')
+    component.sendMessage()
+    component.input.set('Second')
+    component.sendMessage()
+    mockStream$.next('Long enough to buffer')
+    mockStream$.complete()
+    component.sendMessage()
+    expect(chatService.streamChat).toHaveBeenCalledTimes(1)
+    expect(component.input()).toBe('Second')
+    component.stopStreaming()
+    jest.runAllTimers()
+    expect(component.messages()[1].content).toBe('Long enough to buffer')
+    expect(component.loading()).toBe(false)
+    component.sendMessage()
+    expect(chatService.streamChat).toHaveBeenCalledTimes(2)
+  })
+
   it('should keep streaming until the typewriter catches up', () => {
     component.input.set('Hello')
     component.sendMessage()

@@ -12,7 +12,7 @@ export class StoragePathService extends AbstractNameFilterService<StoragePath> {
     this.resourceName = 'storage_paths'
   }
 
-  public testPath(path: string, documentID: number): Observable<any> {
+  public testPath(path: string, documentID: number): Observable<string> {
     return this.http.post<string>(`${this.getResourceUrl()}test/`, {
       path,
       document: documentID,

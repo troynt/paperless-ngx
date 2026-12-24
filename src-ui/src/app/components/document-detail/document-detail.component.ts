@@ -2,6 +2,7 @@ import { AsyncPipe, NgTemplateOutlet } from '@angular/common'
 import { HttpClient, HttpResponse } from '@angular/common/http'
 import {
   Component,
+  computed,
   inject,
   OnDestroy,
   OnInit,
@@ -297,8 +298,11 @@ export class DocumentDetailComponent
   readonly pdfPassword = signal<string>(undefined)
   readonly thumbUrl = signal<string>(undefined)
   readonly previewText = signal<string>(undefined)
-  readonly previewLoaded = signal(false)
-  readonly pdfPreviewFailed = signal(false)
+  private readonly previewState = signal<
+    'loading' | 'ready' | 'password-required' | 'failed'
+  >('loading')
+  readonly previewLoaded = computed(() => this.previewState() !== 'loading')
+  readonly pdfPreviewFailed = computed(() => this.previewState() === 'failed')
   readonly tiffURL = signal<string>(undefined)
   readonly tiffError = signal<string>(undefined)
 
@@ -339,7 +343,9 @@ export class DocumentDetailComponent
   private printIframe: HTMLIFrameElement | null = null
   private printBlobUrl: string | null = null
 
-  requiresPassword: boolean = false
+  get requiresPassword(): boolean {
+    return this.previewState() === 'password-required'
+  }
   password: string
 
   ogDate: Date
@@ -444,7 +450,6 @@ export class DocumentDetailComponent
   }
 
   private updatePdfSource() {
-    this.pdfPreviewFailed.set(false)
     this.pdfSource.set(this.previewUrl())
     this.pdfPassword.set(this.password)
   }
@@ -474,7 +479,7 @@ export class DocumentDetailComponent
             this.archiveContentRenderType !== ContentRenderType.PDF ||
             this.useNativePdfViewer
           ) {
-            this.previewLoaded.set(true)
+            this.previewState.set('ready')
           }
         },
         error: (error) => {
@@ -992,8 +997,7 @@ export class DocumentDetailComponent
     const selectedVersion =
       versions.find((v) => v.id === doc.__selectedVersionId) ?? versions[0]
     this.selectedVersionId.set(selectedVersion?.id ?? doc.id)
-    this.previewLoaded.set(false)
-    this.requiresPassword = false
+    this.previewState.set('loading')
     this.updateFormForCustomFields()
     this.loadMetadataForSelectedVersion()
     if (
@@ -1032,7 +1036,7 @@ export class DocumentDetailComponent
     // remember so the version can be restored when returning to the document
     this.document().__selectedVersionId = versionId
     this.openDocumentService.save()
-    this.previewLoaded.set(false)
+    this.previewState.set('loading')
     this.previewUrl.set(
       this.documentsService.getPreviewUrl(
         this.documentId(),
@@ -1861,16 +1865,15 @@ export class DocumentDetailComponent
 
   pdfPreviewLoaded(pdf: PngxPdfDocumentProxy) {
     this.previewNumPages.set(pdf.numPages)
-    this.pdfPreviewFailed.set(false)
-    if (this.password) this.requiresPassword = false
-    this.previewLoaded.set(true)
+    this.previewState.set('ready')
   }
 
   onError(error: unknown) {
-    this.requiresPassword =
+    this.previewState.set(
       error instanceof Error && error.name === 'PasswordException'
-    this.pdfPreviewFailed.set(!this.requiresPassword)
-    this.previewLoaded.set(true)
+        ? 'password-required'
+        : 'failed'
+    )
   }
 
   onPasswordKeyUp(event: KeyboardEvent) {

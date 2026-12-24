@@ -41,8 +41,8 @@ import {
   FILTER_HAS_TAGS_ALL,
   FILTER_STORAGE_PATH,
 } from 'src/app/data/filter-rule-type'
-import { StoragePath } from 'src/app/data/storage-path'
 import { PaperlessTaskStatus } from 'src/app/data/paperless-task'
+import { StoragePath } from 'src/app/data/storage-path'
 import { Tag } from 'src/app/data/tag'
 import { SETTINGS_KEYS, SuggestionSource } from 'src/app/data/ui-settings'
 import { PermissionsGuard } from 'src/app/guards/permissions.guard'
@@ -60,8 +60,8 @@ import { StoragePathService } from 'src/app/services/rest/storage-path.service'
 import { TagService } from 'src/app/services/rest/tag.service'
 import { UserService } from 'src/app/services/rest/user.service'
 import { SettingsService } from 'src/app/services/settings.service'
-import { ToastService } from 'src/app/services/toast.service'
 import { TaskNotificationService } from 'src/app/services/task-notification.service'
+import { ToastService } from 'src/app/services/toast.service'
 import { TrashService } from 'src/app/services/trash.service'
 import { WebsocketStatusService } from 'src/app/services/websocket-status.service'
 import { environment } from 'src/environments/environment'
@@ -1170,14 +1170,16 @@ describe('DocumentDetailComponent', () => {
       .mockReturnValue(of(100))
     const previous = jest.spyOn(documentListViewService, 'getPrevious')
     const patch = jest.spyOn(documentService, 'patch')
-    documentListViewService.isReloading = true
+    const reloading = jest
+      .spyOn(documentListViewService, 'isReloading', 'get')
+      .mockReturnValue(true)
     component.nextDoc()
     component.previousDoc()
     component.saveEditNext()
     expect(next).not.toHaveBeenCalled()
     expect(previous).not.toHaveBeenCalled()
     expect(patch).not.toHaveBeenCalled()
-    documentListViewService.isReloading = false
+    reloading.mockReturnValue(false)
     component.nextDoc()
     expect(next).toHaveBeenCalledTimes(1)
   })
@@ -2509,7 +2511,7 @@ describe('DocumentDetailComponent', () => {
   it('should require the current password before removing it', () => {
     initNormally()
     const errorSpy = jest.spyOn(toastService, 'showError')
-    component.requiresPassword = true
+    component.onError(Object.assign(new Error(), { name: 'PasswordException' }))
     component.password = ''
 
     component.removePassword()

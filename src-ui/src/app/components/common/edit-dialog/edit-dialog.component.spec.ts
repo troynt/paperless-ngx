@@ -222,6 +222,20 @@ describe('EditDialogComponent', () => {
     expect(closeSpy).toHaveBeenCalled()
   })
 
+  it('allows retry after failure but does not submit a pending save twice', () => {
+    const url = `${environment.apiBaseUrl}tags/`
+    component.save()
+    component.save()
+    httpTestingController.expectOne(url).flush('error', {
+      status: 400,
+      statusText: 'Invalid tag',
+    })
+    expect(component.networkActive).toBe(false)
+    component.save()
+    expect(component.error).toBeNull()
+    httpTestingController.expectOne(url).flush(tag)
+  })
+
   it('should update an object on save in edit mode', () => {
     const updateSpy = jest.spyOn(tagService, 'update')
     component.dialogMode.set(EditDialogMode.EDIT)

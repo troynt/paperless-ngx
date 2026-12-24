@@ -19,12 +19,12 @@ import {
   NgbModal,
   NgbNavModule,
 } from '@ng-bootstrap/ng-bootstrap'
-import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { Subject, takeUntil } from 'rxjs'
+import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { CustomFieldEditDialogComponent } from 'src/app/components/common/edit-dialog/custom-field-edit-dialog/custom-field-edit-dialog.component'
 import { EditDialogMode } from 'src/app/components/common/edit-dialog/edit-dialog.component'
-import { DocumentLinkComponent } from 'src/app/components/common/input/document-link/document-link.component'
 import { CheckComponent } from 'src/app/components/common/input/check/check.component'
+import { DocumentLinkComponent } from 'src/app/components/common/input/document-link/document-link.component'
 import { NumberComponent } from 'src/app/components/common/input/number/number.component'
 import {
   PermissionsFormComponent,
@@ -229,8 +229,9 @@ export class OcrTemplateEditorComponent implements OnInit, OnDestroy {
   sampleDocumentIds: number[] = []
   previewPage = 0
   public readonly previewPageCount = signal<number | null>(null)
-  public readonly pageLoaded = signal(false)
-  public readonly pageFailed = signal(false)
+  private readonly pageState = signal<'loading' | 'ready' | 'failed'>('loading')
+  readonly pageLoaded = computed(() => this.pageState() === 'ready')
+  readonly pageFailed = computed(() => this.pageState() === 'failed')
   zoom = 1
 
   get previewDocId(): number | null {
@@ -400,7 +401,7 @@ export class OcrTemplateEditorComponent implements OnInit, OnDestroy {
           this.previewPageCount.set(doc.page_count ?? null)
         },
         error: () => {
-          if (this.previewDocId === id) this.pageFailed.set(true)
+          if (this.previewDocId === id) this.onImageError()
         },
       })
   }
@@ -408,8 +409,7 @@ export class OcrTemplateEditorComponent implements OnInit, OnDestroy {
   private resetPage() {
     this.stopOverlayInteraction()
     this.clearZoneTest()
-    this.pageLoaded.set(false)
-    this.pageFailed.set(false)
+    this.pageState.set('loading')
   }
 
   goToPage(page: number) {
@@ -451,7 +451,7 @@ export class OcrTemplateEditorComponent implements OnInit, OnDestroy {
   }
 
   onImageLoad() {
-    this.pageLoaded.set(true)
+    this.pageState.set('ready')
     const img = this.imageRef.nativeElement
     this.template.source_width = img.naturalWidth
     this.template.source_height = img.naturalHeight
@@ -459,7 +459,7 @@ export class OcrTemplateEditorComponent implements OnInit, OnDestroy {
 
   onImageError() {
     this.stopOverlayInteraction()
-    this.pageFailed.set(true)
+    this.pageState.set('failed')
   }
 
   @HostListener('document:keydown.escape')

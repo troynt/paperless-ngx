@@ -3,7 +3,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { By } from '@angular/platform-browser'
 import { NgbAccordionButton, NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { of, throwError } from 'rxjs'
+import { of, Subject, throwError } from 'rxjs'
 import { FILTER_SIMPLE_TITLE } from 'src/app/data/filter-rule-type'
 import { DocumentService } from 'src/app/services/rest/document.service'
 import { StoragePathService } from 'src/app/services/rest/storage-path.service'
@@ -69,6 +69,26 @@ describe('StoragePathEditDialogComponent', () => {
 
     component.testPath(null)
     expect(component.testResult()).toBeNull()
+  })
+
+  it('only displays the latest path test and stops retesting after clearing', () => {
+    const pending = new Subject<string>()
+    const test = jest
+      .spyOn(TestBed.inject(StoragePathService), 'testPath')
+      .mockReturnValueOnce(pending)
+      .mockReturnValueOnce(throwError(() => new Error('offline')))
+    component.objectForm.patchValue({ path: 'first' })
+    component.testPath({ id: 1 })
+    expect(component.testLoading()).toBe(true)
+    component.objectForm.patchValue({ path: 'second' })
+    pending.next('stale result')
+    expect(component.testResult()).toBeNull()
+    expect(component.testFailed()).toBe(true)
+    expect(component.testLoading()).toBe(false)
+    component.testPath(null)
+    component.objectForm.patchValue({ path: 'third' })
+    expect(component.testFailed()).toBe(false)
+    expect(test).toHaveBeenCalledTimes(2)
   })
 
   it('should compare two documents by id', () => {

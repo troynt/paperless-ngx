@@ -20,6 +20,7 @@ import { ConfirmDialogComponent } from 'src/app/components/common/confirm-dialog
 import { ComponentWithPermissions } from 'src/app/components/with-permissions/with-permissions.component'
 import {
   PaperlessTask,
+  WORKFLOW_ACTIONS,
   WorkflowAction,
   WorkflowProgress,
 } from 'src/app/data/paperless-task'
@@ -74,22 +75,9 @@ export class WorkflowProgressComponent extends ComponentWithPermissions {
       id != null && owner != null && owner === this.settings.currentUser()?.id
     )
   })
-  readonly actions = computed<WorkflowAction[]>(() => {
-    if (!this.isOwner()) return []
-    switch (this.progress().state) {
-      case 'queued':
-      case 'running':
-        return ['pause', 'cancel']
-      case 'paused':
-      case 'interrupted':
-      case 'failed':
-        return ['resume', 'cancel']
-      case 'completed_with_errors':
-        return ['retry']
-      default:
-        return []
-    }
-  })
+  readonly actions = computed(() =>
+    this.isOwner() ? (WORKFLOW_ACTIONS[this.progress().state] ?? []) : []
+  )
 
   readonly remaining = computed(() =>
     Math.max(

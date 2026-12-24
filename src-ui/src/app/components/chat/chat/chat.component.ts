@@ -1,11 +1,14 @@
 import {
   Component,
+  computed,
+  DestroyRef,
   ElementRef,
   inject,
   OnInit,
   signal,
   ViewChild,
 } from '@angular/core'
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { NavigationEnd, Router, RouterModule } from '@angular/router'
 import { NgbDropdownModule } from '@ng-bootstrap/ng-bootstrap'
@@ -25,6 +28,8 @@ const TYPEWRITER_MIN_DURATION_MS = 750
 const TYPEWRITER_MAX_DURATION_MS = 3000
 const TYPEWRITER_INTERVAL_MS = 16
 
+type ResponsePhase = 'idle' | 'waiting' | 'slow' | 'streaming' | 'draining'
+
 @Component({
   selector: 'pngx-chat',
   imports: [
@@ -40,10 +45,11 @@ const TYPEWRITER_INTERVAL_MS = 16
 })
 export class ChatComponent implements OnInit {
   readonly messages = signal<ChatMessage[]>([])
-  readonly loading = signal(false)
+  private readonly responsePhase = signal<ResponsePhase>('idle')
+  readonly loading = computed(() => this.responsePhase() !== 'idle')
   readonly input = signal('')
   readonly documentId = signal<number>(undefined)
-  readonly slowResponse = signal(false)
+  readonly slowResponse = computed(() => this.responsePhase() === 'slow')
   readonly expandedReferences = signal<Set<ChatMessage>>(new Set())
   public popperOptions = pngxPopperOptions
 
@@ -74,13 +80,20 @@ export class ChatComponent implements OnInit {
   @ViewChild('chatInput') chatInput!: ElementRef<HTMLInputElement>
 
   private typewriterBuffer: string[] = []
-  private typewriterActive = false
   private typewriterTimeout: ReturnType<typeof setTimeout>
   private typewriterDeadline = 0
   private streamSubscription: Subscription
   private streamingMessage: ChatMessage
-  private streamFinished = false
   private slowResponseTimeout: ReturnType<typeof setTimeout>
+  private readonly destroyRef = inject(DestroyRef)
+
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.streamSubscription?.unsubscribe()
+      clearTimeout(this.slowResponseTimeout)
+      this.cancelTypewriter()
+    })
+  }
 
   public get placeholder(): string {
     return this.documentId()
@@ -92,6 +105,7 @@ export class ChatComponent implements OnInit {
     this.updateDocumentId(this.router.url)
     this.router.events
       .pipe(
+        takeUntilDestroyed(this.destroyRef),
         filter((event) => event instanceof NavigationEnd),
         map((event) => (event as NavigationEnd).url)
       )
@@ -106,7 +120,7 @@ export class ChatComponent implements OnInit {
   }
 
   sendMessage(): void {
-    if (!this.input().trim()) return
+    if (this.loading() || !this.input().trim()) return
 
     const userMessage: ChatMessage = { role: 'user', content: this.input() }
     this.messages.update((messages) => [...messages, userMessage])
@@ -118,11 +132,10 @@ export class ChatComponent implements OnInit {
       isStreaming: true,
     }
     this.messages.update((messages) => [...messages, assistantMessage])
-    this.loading.set(true)
+    this.responsePhase.set('waiting')
     this.streamingMessage = assistantMessage
-    this.streamFinished = false
     this.slowResponseTimeout = setTimeout(
-      () => this.slowResponse.set(true),
+      () => this.responsePhase.set('slow'),
       SLOW_RESPONSE_DELAY_MS
     )
 
@@ -132,7 +145,8 @@ export class ChatComponent implements OnInit {
       .streamChat(this.documentId(), this.input())
       .subscribe({
         next: (chunk) => {
-          this.clearSlowResponse()
+          clearTimeout(this.slowResponseTimeout)
+          this.responsePhase.set('streaming')
           const nextResponse = parseChatResponse(chunk)
 
           if (nextResponse.content.length < lastVisibleContent.length) {
@@ -156,8 +170,8 @@ export class ChatComponent implements OnInit {
         },
         complete: () => {
           // let the typewriter catch up before hiding the cursor
-          this.streamFinished = true
-          if (!this.typewriterActive) this.finishStreaming(assistantMessage)
+          if (this.typewriterBuffer.length) this.responsePhase.set('draining')
+          else this.finishStreaming(assistantMessage)
         },
       })
 
@@ -166,7 +180,7 @@ export class ChatComponent implements OnInit {
 
   stopStreaming(): void {
     const message = this.streamingMessage
-    if (!message?.isStreaming) return
+    if (!this.loading()) return
 
     this.streamSubscription?.unsubscribe()
     this.flushTypewriter(message)
@@ -183,17 +197,11 @@ export class ChatComponent implements OnInit {
   }
 
   private finishStreaming(message: ChatMessage): void {
-    this.clearSlowResponse()
-    this.streamFinished = false
+    clearTimeout(this.slowResponseTimeout)
+    this.responsePhase.set('idle')
     message.isStreaming = false
     this.notifyMessagesChanged()
-    this.loading.set(false)
     this.scrollToBottom()
-  }
-
-  private clearSlowResponse(): void {
-    clearTimeout(this.slowResponseTimeout)
-    this.slowResponse.set(false)
   }
 
   private flushTypewriter(message: ChatMessage): void {
@@ -204,7 +212,6 @@ export class ChatComponent implements OnInit {
   private cancelTypewriter(): void {
     clearTimeout(this.typewriterTimeout)
     this.typewriterBuffer = []
-    this.typewriterActive = false
   }
 
   private resetTypewriter(message: ChatMessage, content: string): void {
@@ -217,6 +224,7 @@ export class ChatComponent implements OnInit {
   enqueueTypewriter(chunk: string, message: ChatMessage): void {
     if (!chunk) return
 
+    const startPlayback = this.typewriterBuffer.length === 0
     this.typewriterBuffer.push(...chunk.split(''))
     // Longer bursts need more time to remain readable as the chat scrolls.
     const revealDuration = Math.min(
@@ -225,10 +233,7 @@ export class ChatComponent implements OnInit {
     )
     this.typewriterDeadline = Date.now() + revealDuration
 
-    if (!this.typewriterActive) {
-      this.typewriterActive = true
-      this.playTypewriter(message)
-    }
+    if (startPlayback) this.playTypewriter(message)
   }
 
   playTypewriter(message: ChatMessage): void {
@@ -247,8 +252,7 @@ export class ChatComponent implements OnInit {
     this.scrollToBottom()
 
     if (this.typewriterBuffer.length === 0) {
-      this.typewriterActive = false
-      if (this.streamFinished) this.finishStreaming(message)
+      if (this.responsePhase() === 'draining') this.finishStreaming(message)
     } else {
       this.typewriterTimeout = setTimeout(
         () => this.playTypewriter(message),

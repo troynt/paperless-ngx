@@ -133,17 +133,31 @@ export class DocumentListViewService {
   private settings = inject(SettingsService)
   private router = inject(Router)
 
-  isReloading: boolean = false
+  // Cursor moves replace the page request without cancelling a query's total.
+  private pageRequest:
+    { state: 'idle' | 'loading' } | { state: 'failed'; error: string } = {
+    state: 'idle',
+  }
+
+  get isReloading(): boolean {
+    return this.pageRequest.state === 'loading'
+  }
+
+  get error(): string {
+    return this.pageRequest.state === 'failed' ? this.pageRequest.error : null
+  }
+
   initialized: boolean = false
-  error: string = null
   private navigation?: Pick<
     BrowsePage<Document>,
     'next_cursor' | 'previous_cursor' | 'has_next' | 'has_previous'
   >
   private readonly cancelTotal = new Subject<void>()
-  private totalPending = false
+  private totalRequest: 'idle' | 'loading' | 'failed' = 'idle'
   private onTotal?: () => void
-  totalError = false
+  get totalError(): boolean {
+    return this.totalRequest === 'failed'
+  }
   private readonly stateVersion = signal(0)
 
   rangeSelectionAnchorIndex: number
@@ -313,9 +327,11 @@ export class DocumentListViewService {
     this.unsubscribeNotifier.next(true)
     this.cancelTotal.next()
     this.onTotal = undefined
-    this.totalPending = false
-    if (this.isReloading) this.initialized = false
-    this.isReloading = false
+    if (this.totalRequest === 'loading') this.totalRequest = 'idle'
+    if (this.isReloading) {
+      this.initialized = false
+      this.pageRequest = { state: 'idle' }
+    }
     this.clearFilterCounts()
   }
 
@@ -438,8 +454,7 @@ export class DocumentListViewService {
     this.clearFilterCounts()
     this.cancelTotal.next()
     this.onTotal = onFinish
-    this.totalPending = false
-    this.totalError = false
+    this.totalRequest = 'idle'
     this.activeListViewState.collectionSize = null
     // A new query's total isn't comparable to the previous query's.
     this.loadPage(null, updateQueryParams)
@@ -452,25 +467,23 @@ export class DocumentListViewService {
   }
 
   loadTotal() {
-    if (this.totalPending) return
+    if (this.totalRequest === 'loading') return
     const state = this.activeListViewState
-    this.totalError = false
-    this.totalPending = true
+    this.totalRequest = 'loading'
     this.markChanged()
     this.documentService
       .getTotal(state.filterRules)
       .pipe(takeUntil(this.cancelTotal))
       .subscribe({
         next: (total) => {
-          this.totalPending = false
+          this.totalRequest = 'idle'
           state.collectionSize = total
           this.syncSelectedToCurrentPage()
           this.markChanged()
           this.finishTotal()
         },
         error: () => {
-          this.totalPending = false
-          this.totalError = true
+          this.totalRequest = 'failed'
           this.markChanged()
         },
       })
@@ -486,8 +499,7 @@ export class DocumentListViewService {
     let received = false
     this.navigation = undefined
     this.unsubscribeNotifier.next(true)
-    this.isReloading = true
-    this.error = null
+    this.pageRequest = { state: 'loading' }
     this.markChanged()
     let activeListViewState = this.activeListViewState
     this.documentService
@@ -504,7 +516,7 @@ export class DocumentListViewService {
         next: (result: Results<Document> | BrowsePage<Document>) => {
           received = true
           this.initialized = true
-          this.isReloading = false
+          this.pageRequest = { state: 'idle' }
           if ('count' in result) {
             if (
               previousCount != null &&
@@ -558,7 +570,7 @@ export class DocumentListViewService {
           if (!received) onRows?.(false)
         },
         error: (error) => {
-          this.isReloading = false
+          this.pageRequest = { state: 'idle' }
           if (onRows) {
             onRows(false)
             return
@@ -598,7 +610,7 @@ export class DocumentListViewService {
             } else {
               errorMessage = error.error
             }
-            this.error = errorMessage
+            this.pageRequest = { state: 'failed', error: errorMessage }
             this.markChanged()
           }
         },

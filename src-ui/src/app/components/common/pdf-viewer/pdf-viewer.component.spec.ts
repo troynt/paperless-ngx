@@ -219,6 +219,20 @@ describe('PngxPdfViewerComponent', () => {
     expect(errorSpy).toHaveBeenCalled()
   })
 
+  it('ignores a resolved PDF when the source changed before its callback', async () => {
+    const loaded = jest.fn()
+    component.afterLoadComplete.subscribe(loaded)
+    component.src = 'first.pdf'
+    fixture.detectChanges()
+    component.src = 'second.pdf'
+    component.ngOnChanges({
+      src: new SimpleChange('first.pdf', 'second.pdf', false),
+    })
+    await fixture.whenStable()
+    expect(loaded).toHaveBeenCalledTimes(1)
+    expect(loaded).toHaveBeenCalledWith(await component['loadingTask'].promise)
+  })
+
   it('does not emit errors from a destroyed loading task', async () => {
     const errorSpy = jest.fn()
     component.loadError.subscribe(errorSpy)

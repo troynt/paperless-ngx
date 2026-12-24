@@ -706,20 +706,7 @@ export class TasksComponent
     task: PaperlessTask,
     section: TaskSection
   ): boolean {
-    switch (section) {
-      case TaskSection.NeedsAttention:
-        return [
-          PaperlessTaskStatus.Failure,
-          PaperlessTaskStatus.Revoked,
-        ].includes(task.status)
-      case TaskSection.InProgress:
-        return [
-          PaperlessTaskStatus.Pending,
-          PaperlessTaskStatus.Started,
-        ].includes(task.status)
-      case TaskSection.Completed:
-        return task.status === PaperlessTaskStatus.Success
-    }
+    return this.statusesForSection(section).includes(task.status)
   }
 
   private taskMatchesCurrentFilters(task: PaperlessTask): boolean {

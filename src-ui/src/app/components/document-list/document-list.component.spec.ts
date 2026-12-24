@@ -206,7 +206,7 @@ describe('DocumentListComponent', () => {
         value: '10',
       },
     ])
-    documentListService.isReloading = false
+    jest.spyOn(documentListService, 'isReloading', 'get').mockReturnValue(false)
     fixture.detectChanges()
     expect(component.isFiltered).toBeTruthy()
     expect(fixture.nativeElement.textContent.match(/Reset/g)).toHaveLength(2)
@@ -924,7 +924,7 @@ describe('DocumentListComponent', () => {
       .spyOn(documentService, 'listAllFilteredIds')
       .mockReturnValue(of(lotsOfDocs.map((d) => d.id)))
     jest.spyOn(documentListService, 'getLastPage').mockReturnValue(4)
-    documentListService.isReloading = false
+    jest.spyOn(documentListService, 'isReloading', 'get').mockReturnValue(false)
     fixture.detectChanges()
 
     expect(component.list.currentPage).toEqual(1)
@@ -932,7 +932,6 @@ describe('DocumentListComponent', () => {
       new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true })
     )
     expect(component.list.currentPage).toEqual(2)
-    documentListService.isReloading = false
     document.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'ArrowLeft', ctrlKey: true })
     )

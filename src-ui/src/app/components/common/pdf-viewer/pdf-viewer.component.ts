@@ -151,6 +151,7 @@ export class PngxPdfViewerComponent
     this.eventBus.off('pagechanging', this.onPageChanging)
     this.resizeObserver?.disconnect()
     this.loadingTask?.destroy()
+    this.loadingTask = undefined
     this.pdfViewer?.cleanup()
     this.pdfViewer = undefined
   }
@@ -196,6 +197,7 @@ export class PngxPdfViewerComponent
     this.loadingTask = loadingTask
     try {
       const pdf = await loadingTask.promise
+      if (loadingTask !== this.loadingTask || loadingTask.destroyed) return
       this.pdf = pdf
       this.linkService.setDocument(pdf)
       this.findController.onIsPageVisible = () => true
@@ -203,7 +205,7 @@ export class PngxPdfViewerComponent
       this.applyViewerState()
       this.afterLoadComplete.emit(pdf)
     } catch (err) {
-      if (!loadingTask.destroyed) {
+      if (loadingTask === this.loadingTask && !loadingTask.destroyed) {
         this.loadError.emit(err)
       }
     }

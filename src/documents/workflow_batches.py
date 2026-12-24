@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from contextlib import nullcontext
 from datetime import datetime
 from datetime import timedelta
+from enum import StrEnum
 from functools import partial
 from itertools import batched
 from typing import Any
@@ -51,15 +52,43 @@ from documents.signals.handlers import send_websocket_document_updated
 
 logger = logging.getLogger("paperless.tasks")
 BATCH_SIZE = 500
-ACTIVE = {"queued", "running", "interrupted"}
-CONTROLS = {
-    "pause": {"queued", "running"},
-    "cancel": {*ACTIVE, "paused", "failed"},
-    "resume": {"paused", "interrupted", "failed"},
-    "retry": {"completed_with_errors"},
-}
 MANUAL = WorkflowTrigger.WorkflowTriggerType.MANUAL
 ACTION_PREFIX = "workflow-action-"
+
+
+class WorkflowState(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    PAUSED = "paused"
+    INTERRUPTED = "interrupted"
+    COMPLETED = "completed"
+    COMPLETED_WITH_ERRORS = "completed_with_errors"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
+
+
+# Recovery can reclaim an interrupted batch even before the owner resumes it.
+ACTIVE = {WorkflowState.QUEUED, WorkflowState.RUNNING, WorkflowState.INTERRUPTED}
+TASK_STATUS = {
+    WorkflowState.QUEUED: PaperlessTask.Status.PENDING,
+    WorkflowState.RUNNING: PaperlessTask.Status.STARTED,
+    WorkflowState.PAUSED: PaperlessTask.Status.STARTED,
+    WorkflowState.INTERRUPTED: PaperlessTask.Status.STARTED,
+    WorkflowState.COMPLETED: PaperlessTask.Status.SUCCESS,
+    WorkflowState.COMPLETED_WITH_ERRORS: PaperlessTask.Status.FAILURE,
+    WorkflowState.CANCELLED: PaperlessTask.Status.REVOKED,
+    WorkflowState.FAILED: PaperlessTask.Status.FAILURE,
+}
+CONTROLS = {
+    WorkflowState.QUEUED: ("pause", "cancel"),
+    WorkflowState.RUNNING: ("pause", "cancel"),
+    WorkflowState.PAUSED: ("resume", "cancel"),
+    WorkflowState.INTERRUPTED: ("resume", "cancel"),
+    WorkflowState.FAILED: ("resume", "cancel"),
+    WorkflowState.COMPLETED_WITH_ERRORS: ("retry",),
+    WorkflowState.COMPLETED: (),
+    WorkflowState.CANCELLED: (),
+}
 
 
 def _result(task: PaperlessTask) -> dict[str, Any]:
@@ -85,21 +114,15 @@ def _notify(task: PaperlessTask, *, progress_only: bool = False) -> None:
         )
 
 
-def _save(task: PaperlessTask, state: str, *, notify: bool = True) -> None:
+def _save(task: PaperlessTask, state: WorkflowState, *, notify: bool = True) -> None:
     now = timezone.now()
     progress = _result(task)["progress"]
-    if progress["state"] == "running":
+    if progress["state"] == WorkflowState.RUNNING:
         previous = datetime.fromisoformat(progress["updated_at"])
         progress["elapsed_seconds"] += (now - previous).total_seconds()
     progress.update(state=state, updated_at=now.isoformat())
-    task.status = {
-        "queued": PaperlessTask.Status.PENDING,
-        "completed": PaperlessTask.Status.SUCCESS,
-        "completed_with_errors": PaperlessTask.Status.FAILURE,
-        "failed": PaperlessTask.Status.FAILURE,
-        "cancelled": PaperlessTask.Status.REVOKED,
-    }.get(state, PaperlessTask.Status.STARTED)
-    if state == "running" and not task.date_started:
+    task.status = TASK_STATUS[state]
+    if state == WorkflowState.RUNNING and not task.date_started:
         task.date_started = now
         task.wait_time_seconds = (now - task.date_created).total_seconds()
     task.date_done = now if task.is_complete else None
@@ -158,7 +181,7 @@ def enqueue(
         },
         result_data={
             "progress": {
-                "state": "queued",
+                "state": WorkflowState.QUEUED,
                 "updated_at": timezone.now().isoformat(),
                 "elapsed_seconds": 0,
                 "processed": 0,
@@ -179,7 +202,7 @@ def control(task_id: int, user: User, action: object) -> None:
     task = PaperlessTask.objects.select_for_update().get(pk=task_id, owner=user)
     result = _result(task)
     progress = result["progress"]
-    if not isinstance(action, str) or progress["state"] not in CONTROLS.get(action, ()):
+    if not isinstance(action, str) or action not in CONTROLS.get(progress["state"], ()):
         raise ValidationError("Invalid action for the current workflow state.")
     result.pop("error_message", None)
     if task.is_complete:
@@ -194,17 +217,20 @@ def control(task_id: int, user: User, action: object) -> None:
     if action == "cancel":
         task.workflowbatch_set.filter(in_flight=False).delete()
         progress["waiting"] = 0
-        _save(task, "cancelled")
+        _save(task, WorkflowState.CANCELLED)
     elif action == "pause":
         if not batch.in_flight:
             batch.claim = None
             batch.recover_at = _recheck_at() if progress.get("waiting") else None
             batch.save(update_fields=["claim", "recover_at"])
-        _save(task, "paused")
+        _save(task, WorkflowState.PAUSED)
     else:
         task.acknowledged = False
         waiting = batch.position == len(batch.document_ids)
-        _save(task, "running" if batch.claim or waiting else "queued")
+        _save(
+            task,
+            WorkflowState.RUNNING if batch.claim or waiting else WorkflowState.QUEUED,
+        )
         if not batch.claim and not waiting:
             _schedule(batch)
 
@@ -250,7 +276,7 @@ def _claim(
             if workflow
             else "Manual workflow no longer available."
         )
-        _save(task, "failed")
+        _save(task, WorkflowState.FAILED)
         return None
 
     batch.claim = uuid.uuid4()
@@ -258,7 +284,7 @@ def _claim(
         seconds=settings.CELERY_TASK_TIME_LIMIT + 60,
     )
     batch.save(update_fields=["claim", "recover_at"])
-    _save(task, "running")
+    _save(task, WorkflowState.RUNNING)
     return batch, user, workflow, task.input_data["filter_documents"]
 
 
@@ -377,13 +403,13 @@ def _finish_batch(task: PaperlessTask, batch: WorkflowBatch) -> None:
             _result(task)["error_message"] = (
                 f"Workflow failed for {progress['failed']} document(s)."
             )
-            _save(task, "completed_with_errors")
+            _save(task, WorkflowState.COMPLETED_WITH_ERRORS)
         else:
-            _save(task, "completed")
-    elif progress["state"] == "paused":
-        _save(task, "paused")
+            _save(task, WorkflowState.COMPLETED)
+    elif progress["state"] == WorkflowState.PAUSED:
+        _save(task, WorkflowState.PAUSED)
     else:
-        _save(task, "queued")
+        _save(task, WorkflowState.QUEUED)
         _schedule(next_batch)
 
 
@@ -478,8 +504,9 @@ def _checkpoint(
     ).update(in_flight=False, position=batch.position + 1):
         return False
     progress = _result(task)["progress"]
-    if interrupted and progress["state"] == "running":
-        progress["state"] = "interrupted"
+    if interrupted and progress["state"] == WorkflowState.RUNNING:
+        # Do not charge the interval since the last checkpoint as running time.
+        progress["state"] = WorkflowState.INTERRUPTED
     actions = batch.workflowbatchaction_set.filter(position=batch.position)
     children = list(actions.values_list("finished", "error"))
     if any(not finished for finished, _ in children):
@@ -498,8 +525,8 @@ def _checkpoint(
             message,
         )
     batch.position += 1
-    state = progress["state"]
-    if state == "cancelled":
+    state = WorkflowState(progress["state"])
+    if state == WorkflowState.CANCELLED:
         batch.delete()
         progress["waiting"] = 0
         progress["updated_at"] = timezone.now().isoformat()
@@ -515,20 +542,23 @@ def _checkpoint(
             batch.claim = None
             batch.recover_at = _recheck_at()
             batch.save(update_fields=["claim", "recover_at"])
-            _save(task, "paused" if state == "paused" else "running")
+            _save(
+                task,
+                state if state == WorkflowState.PAUSED else WorkflowState.RUNNING,
+            )
         return False
 
-    if release or state == "paused":
+    if release or state == WorkflowState.PAUSED:
         batch.claim = None
         batch.recover_at = _recheck_at() if progress.get("waiting") else None
         batch.save(update_fields=["claim", "recover_at"])
-        if state != "paused":
+        if state != WorkflowState.PAUSED:
             _schedule(batch)
-            state = "interrupted" if interrupted else "queued"
+            state = WorkflowState.INTERRUPTED if interrupted else WorkflowState.QUEUED
         _save(task, state)
         return False
 
-    _save(task, "running", notify=notify)
+    _save(task, WorkflowState.RUNNING, notify=notify)
     return True
 
 
@@ -626,8 +656,8 @@ def _recover_batch(task_id: int, batch_id: int) -> None:
         if batch.claim:
             batch.claim = None
             batch.save(update_fields=["claim"])
-            _result(task)["progress"]["state"] = "interrupted"
-            _save(task, "interrupted")
+            _result(task)["progress"]["state"] = WorkflowState.INTERRUPTED
+            _save(task, WorkflowState.INTERRUPTED)
         _schedule(batch)
     elif not batch.claim:
         batch.recover_at = (

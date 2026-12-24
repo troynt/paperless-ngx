@@ -1,6 +1,7 @@
 import { SlicePipe } from '@angular/common'
 import {
   Component,
+  computed,
   EventEmitter,
   inject,
   Input,
@@ -12,17 +13,8 @@ import {
 } from '@angular/core'
 import { FormsModule } from '@angular/forms'
 import { NgbDropdownModule, NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { merge, of, Subject } from 'rxjs'
-import {
-  filter,
-  finalize,
-  first,
-  map,
-  switchMap,
-  take,
-  takeUntil,
-  tap,
-} from 'rxjs/operators'
+import { EMPTY, Subject } from 'rxjs'
+import { finalize, first, map, switchMap, takeUntil, tap } from 'rxjs/operators'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { DocumentVersionInfo } from 'src/app/data/document'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
@@ -31,12 +23,17 @@ import { DocumentService } from 'src/app/services/rest/document.service'
 import { TaskNotificationService } from 'src/app/services/task-notification.service'
 import { ToastService } from 'src/app/services/toast.service'
 import {
+  FileStatusPhase,
   UploadState,
   WebsocketStatusService,
 } from 'src/app/services/websocket-status.service'
 import { ConfirmButtonComponent } from '../../common/confirm-button/confirm-button.component'
 import { ComponentWithPermissions } from '../../with-permissions/with-permissions.component'
 import { AddExistingDocumentVersionDialogComponent } from './add-existing-document-version-dialog/add-existing-document-version-dialog.component'
+
+type VersionUpload =
+  | { state: UploadState.Idle | UploadState.Uploading | UploadState.Processing }
+  | { state: UploadState.Failed; message: string }
 
 @Component({
   selector: 'pngx-document-version-dropdown',
@@ -68,8 +65,12 @@ export class DocumentVersionDropdownComponent
   @Output() versionsUpdated = new EventEmitter<DocumentVersionInfo[]>()
 
   newVersionLabel: string = ''
-  readonly versionUploadState = signal(UploadState.Idle)
-  readonly versionUploadError = signal<string | null>(null)
+  private readonly upload = signal<VersionUpload>({ state: UploadState.Idle })
+  readonly versionUploadState = computed(() => this.upload().state)
+  readonly versionUploadError = computed(() => {
+    const upload = this.upload()
+    return upload.state === UploadState.Failed ? upload.message : null
+  })
   readonly savingVersionLabelId = signal<number | null>(null)
   editingVersionId: number | null = null
   versionLabelDraft: string = ''
@@ -210,8 +211,7 @@ export class DocumentVersionDropdownComponent
     const file = input.files[0]
     input.value = ''
     const label = this.newVersionLabel?.trim()
-    this.versionUploadState.set(UploadState.Uploading)
-    this.versionUploadError.set(null)
+    this.upload.set({ state: UploadState.Uploading })
     this.documentsService
       .uploadVersion(uploadDocumentId, file, label)
       .pipe(
@@ -221,7 +221,6 @@ export class DocumentVersionDropdownComponent
             $localize`Uploading new version. Processing will happen in the background.`
           )
           this.newVersionLabel = ''
-          this.versionUploadState.set(UploadState.Processing)
         }),
         map((taskId) =>
           typeof taskId === 'string'
@@ -230,33 +229,16 @@ export class DocumentVersionDropdownComponent
         ),
         switchMap((taskId) => {
           if (!taskId) {
-            this.versionUploadState.set(UploadState.Failed)
-            this.versionUploadError.set($localize`Missing task ID.`)
-            return of(null)
+            this.uploadFailed($localize`Missing task ID.`)
+            return EMPTY
           }
-          return merge(
-            this.websocketStatusService.onDocumentConsumptionFinished().pipe(
-              filter((status) => status.taskId === taskId),
-              map(() => ({ state: 'success' as const }))
-            ),
-            this.websocketStatusService.onDocumentConsumptionFailed().pipe(
-              filter((status) => status.taskId === taskId),
-              map((status) => ({
-                state: 'failed' as const,
-                message: status.message,
-              }))
-            )
-          ).pipe(takeUntil(merge(this.destroy$, this.documentChange$)), take(1))
+          this.upload.set({ state: UploadState.Processing })
+          return this.websocketStatusService.consumptionResult(taskId)
         }),
         switchMap((result) => {
-          if (result?.state !== 'success') {
-            if (result?.state === 'failed') {
-              this.versionUploadState.set(UploadState.Failed)
-              this.versionUploadError.set(
-                result.message || $localize`Upload failed.`
-              )
-            }
-            return of(null)
+          if (result.phase === FileStatusPhase.FAILED) {
+            this.uploadFailed(result.message)
+            return EMPTY
           }
           return this.documentsService.getVersions(uploadDocumentId)
         }),
@@ -270,15 +252,12 @@ export class DocumentVersionDropdownComponent
             this.versionsUpdated.emit(doc.versions)
             // The API returns versions newest first
             this.versionSelected.emit(doc.versions[0].id)
-            this.clearVersionUploadStatus()
           }
+          this.clearVersionUploadStatus()
         },
         error: (error) => {
           if (uploadDocumentId !== this.documentId) return
-          this.versionUploadState.set(UploadState.Failed)
-          this.versionUploadError.set(
-            error?.message || $localize`Upload failed.`
-          )
+          this.uploadFailed(error?.message)
           this.toastService.showError(
             $localize`Error uploading new version`,
             error
@@ -333,7 +312,13 @@ export class DocumentVersionDropdownComponent
   }
 
   clearVersionUploadStatus(): void {
-    this.versionUploadState.set(UploadState.Idle)
-    this.versionUploadError.set(null)
+    this.upload.set({ state: UploadState.Idle })
+  }
+
+  private uploadFailed(message?: string): void {
+    this.upload.set({
+      state: UploadState.Failed,
+      message: message || $localize`Upload failed.`,
+    })
   }
 }

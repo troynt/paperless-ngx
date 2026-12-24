@@ -918,21 +918,7 @@ def build_share_link_bundle(bundle_id: int) -> None:
         logger.warning("Share link bundle %s no longer exists.", bundle_id)
         return
 
-    bundle.remove_file()
-    bundle.status = ShareLinkBundle.Status.PROCESSING
-    bundle.last_error = None
-    bundle.size_bytes = None
-    bundle.built_at = None
-    bundle.file_path = ""
-    bundle.save(
-        update_fields=[
-            "status",
-            "last_error",
-            "size_bytes",
-            "built_at",
-            "file_path",
-        ],
-    )
+    bundle.start_build()
 
     try:
         if bundle.owner_id is not None and (
@@ -963,20 +949,7 @@ def build_share_link_bundle(bundle_id: int) -> None:
             final_path.unlink(missing_ok=True)
             shutil.move(temp_zip_path, final_path)
 
-        bundle.file_path = f"{bundle.slug}.zip"
-        bundle.size_bytes = final_path.stat().st_size
-        bundle.status = ShareLinkBundle.Status.READY
-        bundle.built_at = timezone.now()
-        bundle.last_error = None
-        bundle.save(
-            update_fields=[
-                "file_path",
-                "size_bytes",
-                "status",
-                "built_at",
-                "last_error",
-            ],
-        )
+        bundle.finish_build(final_path)
         logger.info("Built share link bundle %s", bundle.pk)
     except Exception as exc:
         logger.exception(
@@ -984,14 +957,7 @@ def build_share_link_bundle(bundle_id: int) -> None:
             bundle_id,
             exc,
         )
-        bundle.status = ShareLinkBundle.Status.FAILED
-        bundle.last_error = {
-            "bundle_id": bundle_id,
-            "exception_type": exc.__class__.__name__,
-            "message": str(exc),
-            "timestamp": timezone.now().isoformat(),
-        }
-        bundle.save(update_fields=["status", "last_error"])
+        bundle.fail_build(exc)
         raise
 
 

@@ -122,10 +122,7 @@ export class UploadStatusTrayComponent extends ComponentWithPermissions {
   }
 
   isFinished(status: FileStatus) {
-    return (
-      status.phase == FileStatusPhase.FAILED ||
-      status.phase == FileStatusPhase.SUCCESS
-    )
+    return status.finished
   }
 
   getStatusColor(status: FileStatus) {
