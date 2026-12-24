@@ -376,17 +376,28 @@ describe('ManagementListComponent', () => {
     expect(component.canMerge).toBe(false)
     component.clearSelection()
     component.toggleSelected(tags[0])
+    expect(component.canMerge).toBe(false)
     component.toggleSelected(tags[1])
     component.openMergeDialog()
     const dialog: MergeMetadataDialogComponent = modal.componentInstance
-    dialog.target = tags[1]
+    TestBed.tick()
+    document
+      .getElementById('mergeTarget')
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    TestBed.tick()
+    const options = document.querySelectorAll<HTMLElement>('.ng-option')
+    expect(Array.from(options, (option) => option.textContent.trim())).toEqual([
+      tags[0].name,
+      tags[1].name,
+    ])
+    options[1].click()
     dialog.confirmClicked.emit()
     expect(merge).toHaveBeenCalledWith(2, [1], true)
     expect(dialog.saving()).toBe(false)
     dialog.keepSynonyms = false
-    dialog.target = tags[2]
+    dialog.target = tags[0]
     dialog.confirmClicked.emit()
-    expect(merge).toHaveBeenLastCalledWith(3, [1, 2], false)
+    expect(merge).toHaveBeenLastCalledWith(1, [2], false)
     expect(component.hasSelection).toBe(false)
   })
 

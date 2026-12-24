@@ -416,7 +416,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   get canMerge(): boolean {
     return (
       !this.allSelectionActive &&
-      this.selectedObjects.size > 0 &&
+      this.selectedObjects.size >= 2 &&
       this.userCanBulkEdit(PermissionAction.Change) &&
       this.userCanBulkEdit(PermissionAction.Delete)
     )
@@ -449,12 +449,6 @@ export abstract class ManagementListComponent<T extends MatchingModel>
           })
           const dialog: MergeMetadataDialogComponent = modal.componentInstance
           dialog.selected = items
-          dialog.choices = [
-            ...(items.length > 1 ? items : []),
-            ...results.filter(
-              (item) => !selected.has(item.id) && item.owner === items[0].owner
-            ),
-          ]
           dialog.confirmClicked.subscribe(() => {
             dialog.saving.set(true)
             this.service
