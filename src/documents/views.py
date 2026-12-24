@@ -189,6 +189,7 @@ from documents.models import WorkflowTrigger
 from documents.parsers import PageImageFormat
 from documents.parsers import ParseError
 from documents.parsers import rasterize_pdf_page
+from documents.permissions import PERMISSION_ACTIONS
 from documents.permissions import AcknowledgeTasksPermissions
 from documents.permissions import PaperlessAdminPermissions
 from documents.permissions import PaperlessNotePermissions
@@ -483,6 +484,9 @@ class BulkPermissionMixin:
     def get_permission_object_ids(self, queryset):
         return [obj.pk for obj in queryset]
 
+    def get_permission_actions(self):
+        return PERMISSION_ACTIONS
+
     def get_serializer_context(self):
         """
         Get all permissions of the current list of objects at once and pass them to the serializer.
@@ -514,6 +518,7 @@ class BulkPermissionMixin:
         context["permission_grantees"] = get_permission_grantees(
             self.queryset.model,
             self.get_permission_object_ids(queryset),
+            actions=self.get_permission_actions(),
         )
 
         return context
@@ -1202,13 +1207,22 @@ class DocumentViewSet(
         fields_param = self.request.query_params.get("fields")
         return fields_param.split(",") if fields_param else None
 
+    def get_permission_actions(self):
+        if self.get_serializer_class() is DocumentBrowseSerializer:
+            # Visibility is already enforced on the queryset. Only user_can_change
+            # needs explicit grants; the browse response has no permissions matrix.
+            return ("change",)
+        return super().get_permission_actions()
+
     def get_permission_object_ids(self, queryset):
+        fields = self._requested_fields()
         if self.get_serializer_class() is DocumentBrowseSerializer:
             user = self.request.user
-            if user.is_superuser:
+            if user.is_superuser or (
+                fields is not None and "user_can_change" not in fields
+            ):
                 return []
             return [obj.pk for obj in queryset if obj.owner_id not in (None, user.pk)]
-        fields = self._requested_fields()
         if fields is not None and {"permissions", "user_can_change"}.isdisjoint(fields):
             return []
         return super().get_permission_object_ids(queryset)
@@ -1253,7 +1267,7 @@ class DocumentViewSet(
 
     def get_serializer(self, *args, **kwargs):
         truncate_content = self.request.query_params.get("truncate_content", "False")
-        kwargs.setdefault("context", self.get_serializer_context())
+        # DRF builds the context, including page grants, in super().get_serializer().
         kwargs.setdefault("fields", self._requested_fields())
         kwargs.setdefault(
             "truncate_content",

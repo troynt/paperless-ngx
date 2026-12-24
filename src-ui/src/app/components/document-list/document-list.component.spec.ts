@@ -119,6 +119,24 @@ describe('DocumentListComponent', () => {
     component = fixture.componentInstance
   })
 
+  it('keeps the total visible while the next page loads', () => {
+    jest.spyOn(router, 'navigate').mockResolvedValue(true)
+    const pending = new Subject<{ count: number; results: Document[] }>()
+    jest
+      .spyOn(documentService, 'listFiltered')
+      .mockReturnValueOnce(of({ count: 123, results: docs }))
+      .mockReturnValue(pending)
+    fixture.detectChanges()
+    expect(fixture.nativeElement.textContent).toContain('123 documents')
+    documentListService.currentPage++
+    fixture.detectChanges()
+    expect(documentListService.isReloading).toBe(true)
+    expect(fixture.nativeElement.textContent).toContain('123 documents')
+    expect(fixture.nativeElement.textContent).not.toContain(
+      'Counting documents'
+    )
+  })
+
   it('should reload on new document consumed', () => {
     const reloadSpy = jest.spyOn(documentListService, 'reload')
     const fileStatusSubject = new Subject<FileStatus>()

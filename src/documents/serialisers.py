@@ -405,8 +405,7 @@ class OwnedObjectSerializer(
         checker = ObjectPermissionChecker(self.user)
         return checker.has_perm(f"change_{obj.__class__.__name__.lower()}", obj)
 
-    @staticmethod
-    def get_shared_object_pks(objects: Iterable):
+    def get_shared_object_pks(self, objects: Iterable):
         """
         Return the primary keys of the subset of objects that are shared.
         """
@@ -1564,6 +1563,12 @@ class DocumentBrowseSerializer(DocumentSerializer):
 
     def get_note_count(self, obj) -> int:
         return obj.note_total if self.can_view_notes else 0
+
+    def get_shared_object_pks(self, objects: Iterable):
+        # Only owned documents can be shared *by* this requester.
+        return super().get_shared_object_pks(
+            [doc for doc in objects if doc.owner_id == self.user.pk],
+        )
 
     @classmethod
     def with_related_fields(cls, queryset, fields):

@@ -1,4 +1,5 @@
 import pytest
+from django.contrib.auth.models import Group
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
@@ -79,6 +80,80 @@ def test_browse_visibility_and_preview(user_client, regular_user, settings):
     assert "notes" not in row and "versions" not in row
     assert user_client.get(URL + "total/").json() == 1
     assert user_client.get(URL + "total/", {"title__icontains": "absent"}).json() == 0
+
+
+def test_browse_skips_grant_queries_without_owned_rows(admin_client):
+    other = UserFactory()
+    shared = DocumentFactory(owner=other)
+    grant_object(UserFactory(), shared, "view_document")
+    DocumentFactory(owner=None)
+
+    with CaptureQueriesContext(connection) as queries:
+        response = admin_client.get(URL, {"browse": "true"})
+    assert response.status_code == 200
+    rows = response.json()["results"]
+    assert len(rows) == 2
+    assert all(
+        row["user_can_change"] and not row["is_shared_by_requester"] for row in rows
+    )
+    assert not any("guardian_" in query["sql"] for query in queries)
+
+
+def test_browse_batches_only_change_grants_for_shared_documents(
+    user_client,
+    regular_user,
+):
+    grant_global(regular_user, "view_document")
+    group = Group.objects.create(name="Editors")
+    regular_user.groups.add(group)
+    owner = UserFactory()
+    direct, via_group, read_only, hidden = DocumentFactory.create_batch(4, owner=owner)
+    grant_object(regular_user, direct, "view_document", "change_document")
+    grant_object(group, via_group, "view_document", "change_document")
+    grant_object(group, read_only, "view_document")
+    grant_object(owner, read_only, "change_document")
+    grant_object(regular_user, hidden, "change_document")
+
+    with CaptureQueriesContext(connection) as queries:
+        response = user_client.get(URL, {"browse": "true"})
+    assert response.status_code == 200
+    rows = response.json()["results"]
+    assert {row["id"]: row["user_can_change"] for row in rows} == {
+        direct.pk: True,
+        via_group.pk: True,
+        read_only.pk: False,
+    }
+    assert not any(row["is_shared_by_requester"] for row in rows)
+    # The visibility predicate still needs view grants; the two separate
+    # user/group lookups for serialization only need change grants.
+    grants = [
+        query["sql"]
+        for query in queries
+        if "guardian_" in query["sql"] and "documents_document" not in query["sql"]
+    ]
+    assert len(grants) == 2
+    assert all(
+        "change_document" in sql and "view_document" not in sql for sql in grants
+    )
+
+
+def test_browse_reports_sharing_only_for_requesters_documents(
+    user_client,
+    regular_user,
+):
+    grant_global(regular_user, "view_document")
+    other = UserFactory()
+    shared, private = DocumentFactory.create_batch(2, owner=regular_user)
+    incoming = DocumentFactory(owner=other)
+    grant_object(other, shared, "view_document")
+    grant_object(regular_user, incoming, "view_document")
+
+    rows = user_client.get(URL, {"browse": "true"}).json()["results"]
+    assert {row["id"]: row["is_shared_by_requester"] for row in rows} == {
+        shared.pk: True,
+        private.pk: False,
+        incoming.pk: False,
+    }
 
 
 def test_nullable_sort_without_count(admin_client):
