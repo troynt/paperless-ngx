@@ -115,6 +115,25 @@ class CorrespondentFilterSet(MetadataFilterSet):
 
 
 class TagFilterSet(MetadataFilterSet):
+    document_count__lt = NumberFilter(
+        method="filter_document_count",
+        min_value=1,
+        max_value=2147483647,
+        decimal_places=0,
+    )
+
+    def filter_document_count(self, queryset, name, value):
+        # Excluding the groups at/above the limit also keeps unused tags.
+        above_limit = (
+            Document.tags.through.objects.filter(
+                document_id__in=permitted_document_ids(self.request.user),
+            )
+            .values("tag_id")
+            .annotate(total=Count("document_id", distinct=True))
+            .filter(total__gte=int(value))
+        )
+        return queryset.exclude(pk__in=above_limit.values("tag_id"))
+
     class Meta:
         model = Tag
         fields = {

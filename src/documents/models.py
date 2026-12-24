@@ -152,6 +152,48 @@ class Correspondent(MergeableModel):
         verbose_name_plural = _("correspondents")
 
 
+class MetadataMergeQueue(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=32)
+    started = models.DateTimeField(null=True)
+    status = models.CharField(max_length=16, default="idle")
+    suggestions = models.JSONField(default=dict)
+    dismissed = models.JSONField(default=list)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "kind"),
+                name="unique_metadata_merge_queue",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.kind} merge suggestions for user {self.user_id}"
+
+    @staticmethod
+    def scan_cutoff():
+        return timezone.now() - datetime.timedelta(hours=1)
+
+    @classmethod
+    def active_scan(cls, queue_id, started):
+        return cls.objects.filter(
+            pk=queue_id,
+            started=started,
+            started__gt=cls.scan_cutoff(),
+            status="running",
+        )
+
+    @property
+    def running(self) -> bool:
+        return (
+            self.status == "running"
+            and self.started is not None
+            and self.started > self.scan_cutoff()
+        )
+
+
 class Tag(MergeableModel):
     # Keep the existing column and reverse relation during the transition.
     tn_parent = models.ForeignKey(

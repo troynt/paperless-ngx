@@ -10,7 +10,7 @@ import {
   ViewChildren,
 } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { Subject } from 'rxjs'
+import { Subject, Subscription } from 'rxjs'
 import {
   debounceTime,
   distinctUntilChanged,
@@ -43,10 +43,12 @@ import {
 import {
   AbstractNameFilterService,
   BulkEditObjectOperation,
+  MergeSuggestion,
 } from 'src/app/services/rest/abstract-name-filter-service'
 import { SettingsService } from 'src/app/services/settings.service'
 import { ToastService } from 'src/app/services/toast.service'
 import { MergeMetadataDialogComponent } from './merge-metadata-dialog.component'
+import { MergeSuggestionsDialogComponent } from './merge-suggestions-dialog.component'
 
 export interface ManagementListColumn {
   key: string
@@ -97,6 +99,24 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   )
   private readonly unfilteredData = signal<T[]>([])
   private currentExtraParams: { [key: string]: any } = null
+  private listRequest?: Subscription
+  countLimit: number | null = null
+
+  onCountInput(input: HTMLInputElement) {
+    if (!input.validity.valid) {
+      this.clearSelection()
+      input.value = this.countLimit?.toString() ?? ''
+      this.toastService.showError($localize`Enter a positive whole number.`)
+      return
+    }
+    this.filterByCount(input.value === '' ? null : input.valueAsNumber)
+  }
+
+  filterByCount(value: number | null) {
+    this.countLimit = value
+    this.page.set(1)
+    this.reloadData()
+  }
 
   readonly page = signal(1)
 
@@ -197,9 +217,19 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     listOptions?: Record<string, boolean>
   ) {
     this.loading.set(true)
+    if (
+      this.currentExtraParams?.document_count__lt !==
+      extraParams?.document_count__lt
+    ) {
+      // Don't allow actions on rows from a different count threshold.
+      this.data.set([])
+      this.collectionSize.set(0)
+      this.displayCollectionSize.set(0)
+    }
     this.currentExtraParams = extraParams
     this.clearSelection()
-    this.service
+    this.listRequest?.unsubscribe()
+    this.listRequest = this.service
       .listFiltered(
         this.page(),
         this.pageSize,
@@ -223,6 +253,15 @@ export abstract class ManagementListComponent<T extends MatchingModel>
           if (error.error?.detail?.includes('Invalid page')) {
             this.page.set(1)
             this.reloadData()
+          } else {
+            this.loading.set(false)
+            this.data.set([])
+            this.collectionSize.set(0)
+            this.displayCollectionSize.set(0)
+            this.toastService.showError(
+              $localize`Could not load results.`,
+              error
+            )
           }
         },
         next: () => {
@@ -290,22 +329,30 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     activeModal.componentInstance.btnCaption = $localize`Delete`
     activeModal.componentInstance.confirmClicked.subscribe(() => {
       activeModal.componentInstance.buttonsEnabled.set(false)
-      this.service
-        .delete(object)
-        .pipe(takeUntil(this.unsubscribeNotifier))
-        .subscribe({
-          next: () => {
-            activeModal.close()
-            this.reloadData()
-          },
-          error: (error) => {
-            activeModal.componentInstance.buttonsEnabled.set(true)
-            this.toastService.showError(
-              $localize`Error while deleting element`,
-              error
+      const deletion =
+        this.countLimit == null
+          ? this.service.delete(object)
+          : this.service.bulk_edit_objects(
+              [object.id],
+              BulkEditObjectOperation.Delete,
+              null,
+              null,
+              false,
+              this.getBulkEditFilters()
             )
-          },
-        })
+      deletion.pipe(takeUntil(this.unsubscribeNotifier)).subscribe({
+        next: () => {
+          activeModal.close()
+          this.reloadData()
+        },
+        error: (error) => {
+          activeModal.componentInstance.buttonsEnabled.set(true)
+          this.toastService.showError(
+            $localize`Error while deleting element`,
+            error
+          )
+        },
+      })
     })
   }
 
@@ -416,6 +463,33 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     )
   }
 
+  get canReviewSuggestions(): boolean {
+    return (
+      this.permissionType !== PermissionType.StoragePath &&
+      this.permissionsService.currentUserCan(
+        PermissionAction.Change,
+        this.permissionType
+      ) &&
+      this.permissionsService.currentUserCan(
+        PermissionAction.Delete,
+        this.permissionType
+      )
+    )
+  }
+
+  openSuggestions() {
+    const modal = this.modalService.open(MergeSuggestionsDialogComponent, {
+      size: 'lg',
+      scrollable: true,
+    })
+    const dialog: MergeSuggestionsDialogComponent<T> = modal.componentInstance
+    dialog.service = this.service
+    dialog.typeNamePlural = this.typeNamePlural
+    dialog.review.subscribe((suggestion: MergeSuggestion) => {
+      this.confirmMerge(suggestion.items, suggestion.key, () => dialog.load())
+    })
+  }
+
   openMergeDialog() {
     if (!this.canMerge) return
     const selected = this.selectedObjects()
@@ -433,6 +507,14 @@ export abstract class ManagementListComponent<T extends MatchingModel>
       )
       return
     }
+    this.confirmMerge(items)
+  }
+
+  private confirmMerge(
+    items: MatchingModel[],
+    suggestionKey?: string,
+    onMerged?: () => void
+  ) {
     const modal = this.modalService.open(MergeMetadataDialogComponent, {
       backdrop: 'static',
       keyboard: false,
@@ -443,10 +525,16 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     dialog.confirmClicked.subscribe(() => {
       dialog.saving.set(true)
       this.service
-        .merge(dialog.target.id, selectedIds, dialog.keepSynonyms)
+        .merge(
+          dialog.target.id,
+          selectedIds,
+          dialog.keepSynonyms,
+          ...(suggestionKey ? [suggestionKey] : [])
+        )
         .subscribe({
           next: () => {
             modal.close()
+            onMerged?.()
             this.reloadData()
             this.toastService.showSuccess(
               $localize`Merged into "${dialog.target.name}".`
@@ -519,7 +607,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
           null,
           null,
           all,
-          all ? this.getBulkEditFilters() : null
+          all || this.countLimit != null ? this.getBulkEditFilters() : null
         )
         .subscribe({
           next: () => {

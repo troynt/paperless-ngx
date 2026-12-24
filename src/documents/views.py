@@ -163,6 +163,9 @@ from documents.matching import match_correspondents
 from documents.matching import match_document_types
 from documents.matching import match_storage_paths
 from documents.matching import match_tags
+from documents.merge_suggestions import check_merge_permissions
+from documents.merge_suggestions import pending_queue
+from documents.merge_suggestions import review_queue
 from documents.metadata_merge import merge_metadata
 from documents.metadata_options import MetadataOptionsMixin
 from documents.metadata_options import option_ids
@@ -172,6 +175,7 @@ from documents.models import CustomFieldInstance
 from documents.models import Document
 from documents.models import DocumentType
 from documents.models import MergeableModel
+from documents.models import MetadataMergeQueue
 from documents.models import Note
 from documents.models import OcrTemplate
 from documents.models import OcrTemplateZone
@@ -222,6 +226,7 @@ from documents.serialisers import BulkEditSerializer
 from documents.serialisers import CorrespondentSerializer
 from documents.serialisers import CustomFieldSerializer
 from documents.serialisers import DeleteDocumentsSerializer
+from documents.serialisers import DismissMergeSuggestionSerializer
 from documents.serialisers import DocumentBarcodeSerializer
 from documents.serialisers import DocumentBrowseSerializer
 from documents.serialisers import DocumentSelectionSerializer
@@ -234,6 +239,8 @@ from documents.serialisers import EmailSerializer
 from documents.serialisers import MergeDocumentsAsVersionsSerializer
 from documents.serialisers import MergeDocumentsSerializer
 from documents.serialisers import MergeMetadataSerializer
+from documents.serialisers import MergeQueueSerializer
+from documents.serialisers import MergeScanSerializer
 from documents.serialisers import NoteCreateSerializer
 from documents.serialisers import NotesSerializer
 from documents.serialisers import OcrErrorSerializer
@@ -270,6 +277,7 @@ from documents.tasks import consume_file
 from documents.tasks import empty_trash
 from documents.tasks import llmindex_index
 from documents.tasks import sanity_check
+from documents.tasks import scan_merge_suggestions
 from documents.tasks import train_classifier
 from documents.tasks import update_document_parent_tags
 from documents.utils import get_boolean
@@ -579,6 +587,73 @@ class PermissionsAwareDocumentCountMixin(BulkPermissionMixin, PassUserMixin):
 
 
 class MetadataMergeMixin:
+    @extend_schema(responses={200: MergeQueueSerializer})
+    @action(
+        detail=False,
+        methods=["get"],
+        permission_classes=(IsAuthenticated,),
+        pagination_class=None,
+        filter_backends=(),
+    )
+    def merge_suggestions(self, request):
+        check_merge_permissions(request.user, self.model)
+        return Response(review_queue(request.user, self.model))
+
+    @extend_schema(request=MergeScanSerializer, responses={202: None})
+    @action(detail=False, methods=["post"], permission_classes=(IsAuthenticated,))
+    def scan_duplicates(self, request):
+        check_merge_permissions(request.user, self.model)
+        serializer = MergeScanSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        use_ai = serializer.validated_data["use_ai"]
+        if use_ai and not AIConfig().ai_enabled:
+            raise ValidationError(_("Paperless AI is disabled."))
+        with transaction.atomic():
+            queue, _created = (
+                MetadataMergeQueue.objects.select_for_update().get_or_create(
+                    user=request.user,
+                    kind=self.model._meta.model_name,
+                )
+            )
+            if queue.running:
+                raise ValidationError(_("A duplicate scan is already running."))
+            queue.started = timezone.now()
+            queue.status = "running"
+            queue.save(update_fields=["started", "status"])
+
+            def enqueue():
+                from kombu.exceptions import OperationalError
+
+                try:
+                    scan_merge_suggestions.delay(
+                        queue.pk,
+                        queue.started.isoformat(),
+                        use_ai=use_ai,
+                    )
+                except OperationalError:
+                    MetadataMergeQueue.objects.filter(
+                        pk=queue.pk,
+                        started=queue.started,
+                    ).update(status="failed")
+                    raise
+
+            transaction.on_commit(enqueue)
+        return Response(status=status.HTTP_202_ACCEPTED)
+
+    @extend_schema(request=DismissMergeSuggestionSerializer, responses={204: None})
+    @action(detail=False, methods=["post"], permission_classes=(IsAuthenticated,))
+    @transaction.atomic
+    def dismiss_merge_suggestion(self, request):
+        check_merge_permissions(request.user, self.model)
+        serializer = DismissMergeSuggestionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        key = serializer.validated_data["key"]
+        queue = pending_queue(request.user, self.model, key)
+        del queue.suggestions[key]
+        queue.dismissed.append(key)
+        queue.save(update_fields=["suggestions", "dismissed"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     @extend_schema(request=MergeMetadataSerializer, responses={204: None})
     @action(detail=True, methods=["post"], permission_classes=(IsAuthenticated,))
     def merge(self, request, pk=None):
@@ -761,15 +836,18 @@ class TagViewSet(
         queryset = self.filter_queryset(base)
         page = self.paginate_queryset(queryset)
         page_ids = {tag.pk for tag in page}
-        hierarchy = Tag.get_hierarchy()
-        descendants = hierarchy.descendants(page_ids)
+        # Count filtering is a flat list: a matching parent does not imply
+        # that its children match, or vice versa.
+        flat = bool(request.query_params.get("document_count__lt"))
+        hierarchy = None if flat else Tag.get_hierarchy()
+        descendants = hierarchy.descendants(page_ids) if hierarchy else set()
         visible = restrict_queryset_to_visible(base, request.user, "view_tag")
         if ordering:
             visible = visible.order_by(*ordering)
 
         # A page can contain a parent and only some of its children. Fetch
         # siblings together so they retain the requested database ordering.
-        children = page
+        children = [] if flat else page
         if descendants:
             children = list(visible.filter(tn_parent_id__in=page_ids | descendants))
         self._page_tag_ids = page_ids | {tag.pk for tag in children}
@@ -788,7 +866,10 @@ class TagViewSet(
         # display_count and the legacy "all" cover every matching page, not
         # just the serialized trees. Only filters can exclude visible children.
         response.data["display_count"] = response.data["count"]
-        if request.query_params.keys() & self.filterset_class.base_filters.keys():
+        if (
+            hierarchy
+            and request.query_params.keys() & self.filterset_class.base_filters.keys()
+        ):
             matched = set(queryset.order_by().values_list("pk", flat=True))
             extra = hierarchy.descendants(matched)
             if extra:
@@ -5550,9 +5631,16 @@ class BulkEditObjectsView(PassUserMixin):
             else f"delete_{model_name}"
         )
 
+        filters = serializer.validated_data.get("filters") or {}
+        count_filtered = object_class is Tag and "document_count__lt" in filters
+        if count_filtered:
+            # Empty values are otherwise ignored by django-filter on a bulk delete.
+            filters["document_count__lt"] = serializers.IntegerField(
+                min_value=1,
+                max_value=2147483647,
+            ).run_validation(filters["document_count__lt"])
         if apply_to_all:
             # Support all to avoid sending large lists of ids for bulk operations, with optional filters
-            filters = serializer.validated_data.get("filters") or {}
             filterset_class = {
                 "tags": TagFilterSet,
                 "correspondents": CorrespondentFilterSet,
@@ -5565,12 +5653,13 @@ class BulkEditObjectsView(PassUserMixin):
             filterset = filterset_class(
                 data=filters,
                 queryset=user_permitted_objects,
+                request=request,
             )
             # .qs silently drops an invalid filter, which would select every object
             if not filterset.is_valid():
                 raise translate_validation(filterset.errors)
             objs = filterset.qs
-            if object_type == "tags":
+            if object_type == "tags" and not count_filtered:
                 editable_ids = set(user_permitted_objects.values_list("pk", flat=True))
                 all_ids = set(objs.values_list("pk", flat=True))
                 all_ids.update(Tag.get_hierarchy().descendants(all_ids) & editable_ids)
@@ -5581,9 +5670,30 @@ class BulkEditObjectsView(PassUserMixin):
             objs = object_class.objects.select_related("owner").filter(
                 pk__in=object_ids,
             )
+            if count_filtered:
+                selected = TagFilterSet(data=filters, queryset=objs, request=request)
+                if not selected.is_valid():
+                    raise translate_validation(selected.errors)
+                if selected.qs.count() != len(object_ids):
+                    raise ValidationError(_("Some tags no longer match the filter."))
 
         if object_type == "tags" and operation == "delete":
-            objs = _with_tag_descendants(objs)
+            if (
+                count_filtered
+                and Tag.objects.filter(
+                    tn_parent_id__in=object_ids,
+                )
+                .exclude(pk__in=object_ids)
+                .exists()
+            ):
+                raise ValidationError(
+                    _("Move or select all child tags before deleting a parent tag."),
+                )
+            if count_filtered:
+                # Keep deletion scoped to the IDs just checked, not a live filter.
+                objs = Tag.objects.filter(pk__in=object_ids)
+            else:
+                objs = _with_tag_descendants(objs)
 
         if not user.is_superuser:
             perm = f"documents.{perm_codename}"

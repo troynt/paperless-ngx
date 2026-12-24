@@ -532,12 +532,37 @@ class OwnedObjectListSerializer(serializers.ListSerializer[Any]):
 
 
 class MergeMetadataSerializer(serializers.Serializer):
+    suggestion_key = serializers.CharField(required=False, max_length=64)
     selected_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         min_length=2,
         help_text="All selected item IDs, including the item to keep.",
     )
     keep_synonyms = serializers.BooleanField(default=True)
+
+
+class MergeScanSerializer(serializers.Serializer):
+    use_ai = serializers.BooleanField(default=False)
+
+
+class DismissMergeSuggestionSerializer(serializers.Serializer):
+    key = serializers.CharField(max_length=64)
+
+
+class MergeSuggestionItemSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class MergeSuggestionSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    reason = serializers.CharField()
+    items = MergeSuggestionItemSerializer(many=True)
+
+
+class MergeQueueSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    results = MergeSuggestionSerializer(many=True)
 
 
 class SynonymChangeSerializer(serializers.Serializer):

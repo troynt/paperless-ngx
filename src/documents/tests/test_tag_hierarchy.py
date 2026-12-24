@@ -22,6 +22,55 @@ from paperless_testing.permissions import grant_object
 
 
 class TestTagHierarchyPermissions(APITestCase):
+    def test_document_count_filter_and_bulk_delete(self) -> None:
+        user = UserFactory()
+        grant_global(user, "view_tag", "delete_tag", "view_document")
+        self.client.force_authenticate(user=user)
+        parent = TagFactory()
+        child = TagFactory(tn_parent=parent)
+        unused = TagFactory(tn_parent=child)
+        for index in range(5):
+            doc = DocumentFactory(owner=user)
+            doc.tags.add(child)
+            if index < 4:
+                doc.tags.add(parent)
+        DocumentFactory(owner=UserFactory()).tags.add(parent)
+        trash = DocumentFactory(owner=user)
+        trash.tags.add(parent)
+        trash.delete()
+        filters = {"document_count__lt": 5}
+        response = self.client.get(
+            "/api/tags/",
+            {**filters, "ordering": "document_count"},
+        )
+        assert response.data["display_count"] == response.data["count"] == 2
+        assert [
+            (row["id"], row["document_count"], row["children"])
+            for row in response.data["results"]
+        ] == [
+            (unused.pk, 0, []),
+            (parent.pk, 4, []),
+        ]
+        payload = {
+            "object_type": "tags",
+            "all": True,
+            "operation": "delete",
+            "filters": filters,
+        }
+        url = "/api/bulk_edit_objects/"
+        assert self.client.post(url, payload, format="json").status_code == 400
+        assert Tag.objects.count() == 3
+        for invalid in ("invalid", [], None, 0):
+            filters["document_count__lt"] = invalid
+            assert self.client.post(url, payload, format="json").status_code == 400
+        filters["document_count__lt"] = 5
+        for selected in (parent, child):
+            explicit = {**payload, "all": False, "objects": [selected.pk]}
+            assert self.client.post(url, explicit, format="json").status_code == 400
+        filters["document_count__lt"] = 1
+        assert self.client.post(url, payload, format="json").status_code == 200
+        assert set(Tag.objects.all()) == {parent, child}
+
     def test_deferred_counts_match_nested_list_and_respect_visibility(self) -> None:
         user = UserFactory()
         owner = UserFactory()

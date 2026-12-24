@@ -98,6 +98,33 @@ def index_optimize() -> None:
 
 
 @shared_task(ignore_result=True)
+def scan_merge_suggestions(
+    queue_id: int,
+    started: str,
+    *,
+    use_ai: bool = False,
+) -> None:
+    from documents.merge_suggestions import scan
+    from documents.models import MetadataMergeQueue
+
+    queue = (
+        MetadataMergeQueue.active_scan(queue_id, started)
+        .select_related("user")
+        .defer("suggestions")
+        .first()
+    )
+    if not queue:
+        return
+    changes = {"status": "failed"}
+    try:
+        suggestions, status = scan(queue, use_ai=use_ai)
+        changes = {"suggestions": suggestions, "status": status}
+    finally:
+        # Recompute expiry after potentially slow provider calls.
+        MetadataMergeQueue.active_scan(queue_id, started).update(**changes)
+
+
+@shared_task(ignore_result=True)
 def drain_search_index(*, wake_token: int | None = None) -> None:
     drain_pending_updates(wake_token=wake_token)
 

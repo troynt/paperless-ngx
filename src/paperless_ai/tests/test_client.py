@@ -249,6 +249,30 @@ def test_run_llm_query_openai_timeout_raises_local_error(
         client.run_llm_query("test_prompt")
 
 
+def test_openai_connection_failure_raises_provider_error(
+    mock_ai_config,
+    mock_openai_llm,
+):
+    mock_ai_config.llm_backend = "openai-like"
+    mock_ai_config.llm_endpoint = "http://test-url"
+    mock_openai_llm.return_value.chat_with_tools.side_effect = (
+        openai.APIConnectionError(
+            request=httpx.Request("POST", "http://test-url/v1/chat/completions"),
+        )
+    )
+    with pytest.raises(LLMProviderError):
+        AIClient().run_llm_query("test_prompt")
+
+
+@pytest.mark.parametrize("content", [None, "[]"])
+def test_ollama_invalid_structured_result(mock_ai_config, mock_ollama_llm, content):
+    mock_ai_config.llm_backend = "ollama"
+    mock_ai_config.llm_endpoint = "http://test-url"
+    mock_ollama_llm.return_value.chat.return_value.message.content = content
+    with pytest.raises(ValueError):
+        AIClient().run_llm_query("test_prompt")
+
+
 def test_run_llm_query_openai_status_error_raises_provider_error(
     mock_ai_config,
     mock_openai_llm,

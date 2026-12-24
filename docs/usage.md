@@ -159,6 +159,36 @@ delete the duplicates instead. Merges cannot be undone.
 Items must have the same owner, and you need permission to change the affected
 documents and rules. Move any children of a tag you are merging away first.
 
+#### Finding duplicates
+
+On **Tags**, **Correspondents** or **Document types**, select **Find duplicates**.
+In **Potential duplicates**, choose **Scan for duplicates**.
+The background job compares names across
+all pages, ignoring list filters. It checks for spelling differences using
+Levenshtein distance and common English plurals (except for correspondents).
+It only compares items with the same owner.
+
+When [Paperless AI](advanced_usage.md#ai-features) is enabled, you can also opt
+in to sending names to the configured AI provider for that scan. No documents
+are sent. The AI looks for aliases within batches of names and may miss
+duplicates in different batches. The checkbox resets after each scan.
+If AI is disabled mid-scan or the provider fails, local matches are still
+available. Scans expire after one hour; an expired scan cannot replace
+previous results.
+
+Close the dialog and return later to your personal queue. **Review** opens
+the normal merge dialog; nothing changes until you confirm. **Dismiss** hides
+that pair from future scans unless the names or ownership change.
+
+#### Finding rarely used tags
+
+On **Tags**, enter `5` in **Fewer documents than** to see tags on zero to
+four documents visible to you, excluding trash. Use `1` for unused tags.
+Results are flat, so a child tag can match independently of its parent.
+**Select all** includes matches across pages. Deleting a parent is blocked
+if any child is outside the selection. A low visible count does not guarantee
+that other users aren't using the tag.
+
 #### Managing synonyms
 
 Open **Edit** on an existing tag, correspondent, or document type. In
