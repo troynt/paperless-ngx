@@ -339,7 +339,9 @@ export class DocumentListViewService {
   activateSavedViewWithQueryParams(view: SavedView, queryParams: ParamMap) {
     const viewState = paramsToViewState(queryParams)
     this.activateSavedView(view)
-    this.currentPage = viewState.currentPage
+    // The route reloads once after applying the complete saved view.
+    this.activeListViewState.currentPage = viewState.currentPage
+    this.markChanged()
   }
 
   /**

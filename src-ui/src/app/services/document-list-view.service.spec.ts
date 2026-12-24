@@ -569,6 +569,10 @@ describe('DocumentListViewService', () => {
       view,
       convertToParamMap(params)
     )
+    httpTestingController.expectNone(
+      (req) => req.url === `${environment.apiBaseUrl}documents/`
+    )
+    documentListViewService.reload()
     let req = httpTestingController.expectOne(
       `${environment.apiBaseUrl}documents/?page=${page}&page_size=${documentListViewService.pageSize}&ordering=-added&browse=true&tags__id__all=${tags__id__all}`
     )

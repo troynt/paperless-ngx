@@ -1376,6 +1376,21 @@ export class DocumentDetailComponent
     return changes
   }
 
+  private applySavedDocument(docValues: Document) {
+    this.closeIncomingUpdateModal()
+    this.lastLocalSaveModified = docValues.modified ?? null
+    // The server can change fields during save, e.g. removing inbox tags.
+    this.documentForm.patchValue(docValues)
+    const newValues = {
+      ...this.documentForm.value,
+      tags: [...docValues.tags],
+      custom_fields: [...docValues.custom_fields],
+    }
+    this.store.next(newValues)
+    this.openDocumentService.setDirty(this.document(), false)
+    this.openDocumentService.save()
+  }
+
   save(close: boolean = false, savedCallback: () => void = null) {
     if (this.zoneOcrRunning()) return
     this.networkActive.set(true)
@@ -1385,18 +1400,9 @@ export class DocumentDetailComponent
       .pipe(first())
       .subscribe({
         next: (docValues) => {
-          this.closeIncomingUpdateModal()
-          this.lastLocalSaveModified = docValues.modified ?? null
-          // in case data changed while saving eg removing inbox_tags
-          this.documentForm.patchValue(docValues)
-          const newValues = Object.assign({}, this.documentForm.value)
-          newValues.tags = [...docValues.tags]
-          newValues.custom_fields = [...docValues.custom_fields]
-          this.store.next(newValues)
-          this.openDocumentService.setDirty(this.document(), false)
-          this.openDocumentService.save()
+          this.applySavedDocument(docValues)
           this.toastService.showSuccess(
-            $localize`Document "${newValues.title}" saved successfully.`
+            $localize`Document "${this.documentForm.value.title}" saved successfully.`
           )
           this.networkActive.set(false)
           this.error.set(null)
@@ -1440,12 +1446,14 @@ export class DocumentDetailComponent
   }
 
   saveEditNext() {
+    if (this.networkActive() || this.documentListViewService.isReloading) return
     this.networkActive.set(true)
-    this.store.next(this.documentForm.value)
+    ;(document.activeElement as HTMLElement)?.dispatchEvent(new Event('change'))
     this.documentsService
       .patch(this.getChangedFields(), this.selectedVersionId())
       .pipe(
         switchMap((updateResult) => {
+          this.applySavedDocument(updateResult)
           this.savedViewService.maybeRefreshDocumentCounts()
           return this.documentListViewService.getNext(this.documentId()).pipe(
             defaultIfEmpty(null),
@@ -1456,7 +1464,6 @@ export class DocumentDetailComponent
       )
       .pipe(
         switchMap(({ nextDocId, updateResult }) => {
-          this.openDocumentService.setDirty(this.document(), false)
           if (!nextDocId) {
             this.toastService.showInfo(
               $localize`Document saved. Could not open the next document.`
@@ -1472,14 +1479,15 @@ export class DocumentDetailComponent
       .pipe(first())
       .subscribe({
         next: ({ updateResult, nextDocId, closeResult }) => {
-          this.closeIncomingUpdateModal()
           this.error.set(null)
           this.networkActive.set(false)
-          this.pendingIncomingUpdate = null
-          this.lastLocalSaveModified = null
           if (closeResult && updateResult && nextDocId) {
+            this.pendingIncomingUpdate = null
+            this.lastLocalSaveModified = null
             this.router.navigate(['documents', nextDocId])
             this.titleInput?.focus()
+          } else {
+            this.flushPendingIncomingUpdate()
           }
         },
         error: (error) => {
@@ -1820,6 +1828,7 @@ export class DocumentDetailComponent
   }
 
   nextDoc() {
+    if (this.networkActive() || this.documentListViewService.isReloading) return
     this.documentListViewService
       .getNext(this.document().id)
       .pipe(defaultIfEmpty(null), takeUntil(this.unsubscribeNotifier))
@@ -1835,6 +1844,7 @@ export class DocumentDetailComponent
   }
 
   previousDoc() {
+    if (this.networkActive() || this.documentListViewService.isReloading) return
     this.documentListViewService
       .getPrevious(this.document().id)
       .pipe(defaultIfEmpty(null), takeUntil(this.unsubscribeNotifier))
