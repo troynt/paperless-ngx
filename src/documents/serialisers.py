@@ -543,6 +543,11 @@ class MergeMetadataSerializer(serializers.Serializer):
 
 class MergeScanSerializer(serializers.Serializer):
     use_ai = serializers.BooleanField(default=False)
+    from_webui = serializers.BooleanField(default=False)
+
+
+class MergeScanResponseSerializer(serializers.Serializer):
+    task_id = serializers.UUIDField()
 
 
 class DismissMergeSuggestionSerializer(serializers.Serializer):

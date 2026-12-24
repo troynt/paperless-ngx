@@ -3,13 +3,19 @@ from unittest import mock
 
 from django.test import override_settings
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 from rest_framework.test import APITestCase
 
 from documents.merge_suggestions import DuplicatePairs
 from documents.models import Correspondent
 from documents.models import DocumentType
 from documents.models import MetadataMergeQueue
+from documents.models import PaperlessTask
 from documents.models import Tag
+from documents.signals.handlers import before_task_publish_handler
+from documents.signals.handlers import task_postrun_handler
+from documents.signals.handlers import task_prerun_handler
+from documents.signals.handlers import task_revoked_handler
 from documents.tasks import scan_merge_suggestions
 from paperless_ai.exceptions import LLMProviderError
 from paperless_testing.factories import UserFactory
@@ -28,8 +34,10 @@ class TestMergeSuggestions(APITestCase):
             mock.patch("documents.merge_suggestions.db_connection_released"),
             mock.patch.object(
                 scan_merge_suggestions,
-                "delay",
-                side_effect=scan_merge_suggestions.run,
+                "apply_async",
+                side_effect=lambda *, kwargs, **options: scan_merge_suggestions.run(
+                    **kwargs,
+                ),
             ),
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -40,6 +48,107 @@ class TestMergeSuggestions(APITestCase):
             )
             assert response.status_code == 202
         return self.client.get(f"/api/{resource}/merge_suggestions/").json()
+
+    def enqueue_scan(self):
+        with (
+            mock.patch.object(scan_merge_suggestions, "apply_async") as publish,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(
+                "/api/tags/scan_duplicates/",
+                {"from_webui": True},
+                format="json",
+            )
+        assert response.status_code == 202
+        options = publish.call_args.kwargs
+        task_id = response.json()["task_id"]
+        assert options["task_id"] == task_id
+        task = PaperlessTask.objects.get(task_id=task_id)
+        before_task_publish_handler(
+            headers={
+                "task": scan_merge_suggestions.name,
+                "id": task_id,
+            },
+            body=((), options["kwargs"], {}),
+        )
+        return task, options["kwargs"]
+
+    def test_broker_failure_records_failed_scan_and_allows_retry(self):
+        with (
+            mock.patch.object(
+                scan_merge_suggestions,
+                "apply_async",
+                side_effect=OperationalError("offline"),
+            ),
+            self.assertRaises(OperationalError),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.client.post("/api/tags/scan_duplicates/", {}, format="json")
+        task = PaperlessTask.objects.get(owner=self.user)
+        assert task.status == PaperlessTask.Status.FAILURE
+        assert task.date_done is not None
+        assert MetadataMergeQueue.objects.get().status == "failed"
+        self.enqueue_scan()
+
+    @mock.patch("documents.signals.handlers.get_channel_layer")
+    def test_scan_is_tracked_and_notifies_only_the_initiator(self, layer):
+        send = layer.return_value.group_send = mock.AsyncMock()
+        Tag.objects.create(name="Contract")
+        Tag.objects.create(name="Contracts")
+        task, kwargs = self.enqueue_scan()
+        assert task.owner == self.user
+        assert task.task_type == PaperlessTask.TaskType.SCAN_DUPLICATES
+        assert task.status == PaperlessTask.Status.PENDING
+        assert task.trigger_source == PaperlessTask.TriggerSource.WEB_UI
+        task_prerun_handler(task=scan_merge_suggestions, task_id=task.task_id)
+        task.refresh_from_db()
+        assert task.status == PaperlessTask.Status.STARTED
+        result = scan_merge_suggestions.run(**kwargs)
+        task_postrun_handler(
+            task=scan_merge_suggestions,
+            task_id=task.task_id,
+            retval=result,
+            state="SUCCESS",
+        )
+        # Celery can redeliver a task after the queue has already been saved.
+        task_prerun_handler(task=scan_merge_suggestions, task_id=task.task_id)
+        task_postrun_handler(
+            task=scan_merge_suggestions,
+            task_id=task.task_id,
+            retval=scan_merge_suggestions.run(**kwargs),
+            state="SUCCESS",
+        )
+        task.refresh_from_db()
+        assert task.status == PaperlessTask.Status.SUCCESS
+        assert task.result_data == {"suggestion_count": 1, "ai_failed": False}
+        send.assert_awaited_once_with(
+            f"bulk_operations_{self.user.pk}",
+            {
+                "type": "bulk_operation_status",
+                "data": {
+                    "task_id": task.task_id,
+                    "status": "success",
+                    "operation": "scan_duplicates",
+                    "kind": "tag",
+                    "suggestion_count": 1,
+                    "ai_failed": False,
+                    "error": "",
+                },
+            },
+        )
+
+    @mock.patch("documents.signals.handlers.get_channel_layer")
+    def test_revoked_scan_releases_queue_without_affecting_replacement(self, layer):
+        send = layer.return_value.group_send = mock.AsyncMock()
+        task, _kwargs = self.enqueue_scan()
+        request = mock.Mock(id=task.task_id)
+        task_revoked_handler(sender=scan_merge_suggestions, request=request)
+        assert send.await_args.args[1]["data"]["status"] == "revoked"
+        assert MetadataMergeQueue.objects.get().status == "failed"
+        self.enqueue_scan()
+        task_revoked_handler(sender=scan_merge_suggestions, request=request)
+        assert MetadataMergeQueue.objects.get().running
+        send.assert_awaited_once()
 
     def test_review_and_merge_with_existing_synonym_semantics(self):
         a = Tag.objects.create(name="Policy")
@@ -182,7 +291,7 @@ class TestMergeSuggestions(APITestCase):
         assert self.client.post(url, {"use_ai": True}, format="json").status_code == 400
         with (
             self.settings(AI_ENABLED=True),
-            mock.patch.object(scan_merge_suggestions, "delay") as delay,
+            mock.patch.object(scan_merge_suggestions, "apply_async") as publish,
             self.captureOnCommitCallbacks(execute=True),
         ):
             assert (
@@ -190,7 +299,8 @@ class TestMergeSuggestions(APITestCase):
                 == 202
             )
         assert self.client.post(url, {}, format="json").status_code == 400
-        scan_merge_suggestions.run(*delay.call_args.args, **delay.call_args.kwargs)
+        result = scan_merge_suggestions.run(**publish.call_args.kwargs["kwargs"])
+        assert result == {"suggestion_count": 0, "ai_failed": True}
         client.assert_not_called()
         assert (
             self.client.get("/api/tags/merge_suggestions/").json()["status"]

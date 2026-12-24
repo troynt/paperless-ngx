@@ -131,6 +131,23 @@ describe('TaskNotificationService', () => {
     }
   )
 
+  it('keeps one partial scan notification when completion beats the response', () => {
+    service.complete({
+      ...result(),
+      operation: 'scan_duplicates',
+      kind: 'correspondent',
+      suggestion_count: 3,
+      ai_failed: true,
+    })
+    service.showQueued('task-1', 'Queued')
+    jest.advanceTimersByTime(500)
+    expect(popups).toHaveLength(1)
+    expect(popups[0].level).toBe(ToastLevel.Info)
+    expect(popups[0].content).toContain(
+      'AI scan incomplete. Potential duplicates found: 3.'
+    )
+  })
+
   it('ignores nonterminal and duplicate outcomes', () => {
     service.showQueued('task-1', 'Queued')
     service.complete(result(PaperlessTaskStatus.Started))

@@ -1,7 +1,12 @@
 import { inject, Injectable, OnDestroy } from '@angular/core'
 import { Router } from '@angular/router'
 import { BulkOperationStatus } from '../data/bulk-operation'
-import { PaperlessTaskStatus } from '../data/paperless-task'
+import {
+  duplicateScanLabel,
+  duplicateScanResult,
+  PaperlessTaskStatus,
+  PaperlessTaskType,
+} from '../data/paperless-task'
 import {
   documentOperationHasFollowUpTasks,
   getDocumentOperationLabel,
@@ -33,6 +38,7 @@ export class TaskNotificationService implements OnDestroy {
   showQueued(taskId: string, content: string, success: Partial<Toast> = {}) {
     const completed = this.completed.get(taskId)
     if (completed) {
+      if (completed.operation === PaperlessTaskType.ScanDuplicates) return
       this.showResult(completed, success)
       return
     }
@@ -81,6 +87,25 @@ export class TaskNotificationService implements OnDestroy {
     success: Partial<Toast> = {}
   ) {
     const succeeded = result.status === PaperlessTaskStatus.Success
+    if (result.operation === PaperlessTaskType.ScanDuplicates) {
+      const label = duplicateScanLabel(result.kind)
+      const message = succeeded
+        ? duplicateScanResult(result.suggestion_count, result.ai_failed)
+        : result.status === PaperlessTaskStatus.Revoked
+          ? $localize`Scan cancelled or expired.`
+          : $localize`Scan failed.`
+      this.show(result.task_id, {
+        content: `${label}: ${message}`,
+        delay: succeeded && !result.ai_failed ? 5000 : 10000,
+        level: !succeeded
+          ? ToastLevel.Error
+          : result.ai_failed
+            ? ToastLevel.Info
+            : ToastLevel.Success,
+        error: result.error,
+      })
+      return
+    }
     const operation = getDocumentOperationLabel(result.operation)
     let content: string
     if (succeeded) {

@@ -30,7 +30,10 @@ import { filter, Observable } from 'rxjs'
 import { first } from 'rxjs/operators'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { Document } from 'src/app/data/document'
-import { PaperlessTaskStatus } from 'src/app/data/paperless-task'
+import {
+  PaperlessTaskStatus,
+  PaperlessTaskType,
+} from 'src/app/data/paperless-task'
 import { SavedView } from 'src/app/data/saved-view'
 import {
   CollapsibleSection,
@@ -188,15 +191,17 @@ export class AppFrameComponent
         takeUntilDestroyed(this.destroyRef)
       )
       .subscribe((result) => {
-        this.documentList.reload(null, false)
-        if (!this.documentList.allSelected) {
-          this.documentList.reduceSelectionToFilter()
+        if (result.operation !== PaperlessTaskType.ScanDuplicates) {
+          this.documentList.reload(null, false)
+          if (!this.documentList.allSelected) {
+            this.documentList.reduceSelectionToFilter()
+          }
+          // maybe someday we can optimize to only refresh affected documents
+          this.openDocumentsService.getOpenDocuments().forEach((doc) => {
+            this.openDocumentsService.refreshDocument(doc.id)
+          })
+          this.savedViewService.maybeRefreshDocumentCounts()
         }
-        // maybe someday we can optimize to only refresh affected documents
-        this.openDocumentsService.getOpenDocuments().forEach((doc) => {
-          this.openDocumentsService.refreshDocument(doc.id)
-        })
-        this.savedViewService.maybeRefreshDocumentCounts()
         if (
           this.permissionsService.currentUserCan(
             PermissionAction.View,

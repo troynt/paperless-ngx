@@ -176,7 +176,11 @@ If AI is disabled mid-scan or the provider fails, local matches are still
 available. Scans expire after one hour; an expired scan cannot replace
 previous results.
 
-Close the dialog and return later to your personal queue. **Review** opens
+You can close the dialog while the scan runs. Paperless notifies you when it
+finishes, including how many pairs it found and whether AI was unavailable.
+With permission to view **Tasks**, filter by **Find duplicates** to see all
+scans or search by name (for example, `Find duplicate tags`) to narrow the
+list. Open **Find duplicates** again to review your queue. **Review** opens
 the normal merge dialog; nothing changes until you confirm. **Dismiss** hides
 that pair from future scans unless the names or ownership change.
 

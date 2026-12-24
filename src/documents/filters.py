@@ -1123,10 +1123,24 @@ class PaperlessTaskFilterSet(FilterSet):
             for trigger_source, label in PaperlessTask.TriggerSource.choices
             if value.lower() in str(label).lower()
         ]
+        scan_labels = {
+            "tag": _("Find duplicate tags"),
+            "correspondent": _("Find duplicate correspondents"),
+            "documenttype": _("Find duplicate document types"),
+        }
+        matching_scans = [
+            kind
+            for kind, label in scan_labels.items()
+            if value.lower() in str(label).lower()
+        ]
 
         return queryset.filter(
             Q(input_data__filename__icontains=value)
             | Q(input_data__workflow_name__icontains=value)
+            | Q(
+                task_type=PaperlessTask.TaskType.SCAN_DUPLICATES,
+                input_data__kind__in=matching_scans,
+            )
             | Q(task_type__in=matching_task_types)
             | Q(trigger_source__in=matching_trigger_sources),
         )

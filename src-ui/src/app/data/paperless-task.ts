@@ -13,6 +13,26 @@ export enum PaperlessTaskType {
   BuildShareLink = 'build_share_link',
   BulkDelete = 'bulk_delete',
   ApplyAiSuggestions = 'apply_ai_suggestions',
+  ScanDuplicates = 'scan_duplicates',
+}
+
+export function duplicateScanLabel(kind: string): string {
+  switch (kind) {
+    case 'tag':
+      return $localize`Find duplicate tags`
+    case 'correspondent':
+      return $localize`Find duplicate correspondents`
+    case 'documenttype':
+      return $localize`Find duplicate document types`
+    default:
+      return $localize`Find duplicates`
+  }
+}
+
+export function duplicateScanResult(count: number, aiFailed: boolean): string {
+  return aiFailed
+    ? $localize`AI scan incomplete. Potential duplicates found: ${count}.`
+    : $localize`Potential duplicates found: ${count}.`
 }
 
 export enum PaperlessTaskTriggerSource {

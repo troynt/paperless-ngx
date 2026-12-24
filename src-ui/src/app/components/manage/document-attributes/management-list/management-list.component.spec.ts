@@ -40,6 +40,7 @@ import {
 import { BulkEditObjectOperation } from 'src/app/services/rest/abstract-name-filter-service'
 import { TagService } from 'src/app/services/rest/tag.service'
 import { SettingsService } from 'src/app/services/settings.service'
+import { TaskNotificationService } from 'src/app/services/task-notification.service'
 import { ToastService } from 'src/app/services/toast.service'
 import { environment } from 'src/environments/environment'
 import { ConfirmDialogComponent } from '../../../common/confirm-dialog/confirm-dialog.component'
@@ -362,6 +363,9 @@ describe('ManagementListComponent', () => {
   })
 
   it('scans with per-run AI consent and only merges after review', () => {
+    const queued = jest
+      .spyOn(TestBed.inject(TaskNotificationService), 'showQueued')
+      .mockImplementation(() => {})
     settingsService.set(SETTINGS_KEYS.AI_ENABLED, true)
     const http = TestBed.inject(HttpTestingController)
     http
@@ -388,15 +392,23 @@ describe('ManagementListComponent', () => {
     http.expectOne(queue).flush({ status: 'idle', results: [] })
     dialog.scan()
     const local = http.expectOne(`${url}scan_duplicates/`)
-    expect(local.request.body).toEqual({ use_ai: false })
-    local.flush(null)
+    expect(local.request.body).toEqual({ use_ai: false, from_webui: true })
+    local.flush({ task_id: 'local-scan' })
+    expect(queued).toHaveBeenCalledWith(
+      'local-scan',
+      'Duplicate scan queued for tags.'
+    )
     http.expectOne(queue).flush({ status: 'complete', results: [] })
     dialog.useAI = true
     dialog.scan()
     const ai = http.expectOne(`${url}scan_duplicates/`)
-    expect(ai.request.body).toEqual({ use_ai: true })
+    expect(ai.request.body).toEqual({ use_ai: true, from_webui: true })
     expect(dialog.useAI).toBe(false)
-    ai.flush(null)
+    ai.flush({ task_id: 'ai-scan' })
+    expect(queued).toHaveBeenCalledWith(
+      'ai-scan',
+      'Duplicate scan queued for tags.'
+    )
     http.expectOne(queue).flush({ status: 'complete', results: [pair] })
     TestBed.tick()
     expect(document.body.textContent).toContain('Proof of payment')

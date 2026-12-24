@@ -169,6 +169,19 @@ class TestGetTasksV10:
             PaperlessTask.Status.STARTED,
         }
 
+    def test_filter_by_duplicate_scan_display_name(
+        self,
+        admin_client: APIClient,
+    ) -> None:
+        for kind in ("tag", "correspondent", "documenttype"):
+            PaperlessTaskFactory(
+                task_type=PaperlessTask.TaskType.SCAN_DUPLICATES,
+                input_data={"kind": kind},
+            )
+        response = admin_client.get(ENDPOINT, {"name": "Find duplicate tags"})
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["input_data"]["kind"] == "tag"
+
     def test_filter_by_task_name(self, admin_client: APIClient) -> None:
         """?name= searches filenames, workflows, task types, and trigger sources."""
         filename_task = PaperlessTaskFactory(input_data={"filename": "invoice-123.pdf"})

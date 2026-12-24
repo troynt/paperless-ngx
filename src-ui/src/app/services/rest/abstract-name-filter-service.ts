@@ -89,9 +89,13 @@ export abstract class AbstractNameFilterService<
   }
 
   scanDuplicates(useAI: boolean) {
-    return this.http.post<void>(this.getResourceUrl(null, 'scan_duplicates'), {
-      use_ai: useAI,
-    })
+    return this.http.post<{ task_id: string }>(
+      this.getResourceUrl(null, 'scan_duplicates'),
+      {
+        use_ai: useAI,
+        from_webui: true,
+      }
+    )
   }
 
   dismissMergeSuggestion(key: string) {
