@@ -16,11 +16,7 @@ import {
   Router,
   RouterModule,
 } from '@angular/router'
-import {
-  NgbDropdownModule,
-  NgbModal,
-  NgbPaginationModule,
-} from '@ng-bootstrap/ng-bootstrap'
+import { NgbDropdownModule, NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { TourNgBootstrap } from 'ngx-ui-tour-ng-bootstrap'
 import {
   filter,
@@ -118,7 +114,6 @@ import { SaveViewConfigDialogComponent } from './save-view-config-dialog/save-vi
     ReactiveFormsModule,
     NgTemplateOutlet,
     NgbDropdownModule,
-    NgbPaginationModule,
     NgClass,
     RouterModule,
     TourNgBootstrap,
@@ -425,7 +420,7 @@ export class DocumentListComponent
       })
       .pipe(takeUntil(this.unsubscribeNotifier))
       .subscribe(() => {
-        if (this.list.currentPage > 1) {
+        if (this.list.hasPreviousPage && !this.list.isReloading) {
           this.list.currentPage--
         }
       })
@@ -437,7 +432,7 @@ export class DocumentListComponent
       })
       .pipe(takeUntil(this.unsubscribeNotifier))
       .subscribe(() => {
-        if (this.list.currentPage < this.list.getLastPage()) {
+        if (this.list.hasNextPage && !this.list.isReloading) {
           this.list.currentPage++
         }
       })

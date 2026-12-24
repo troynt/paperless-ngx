@@ -144,6 +144,48 @@ pnpm ng build --configuration production
       complicated IF cases. Append `# noqa: E501` to disable this check
       for certain lines.
 
+### Benchmarking document browsing
+
+From `src/`, use Django's test database (the database user needs permission
+to create it). The default is 10,000 documents. For a larger PostgreSQL run:
+
+```shell
+PAPERLESS_BENCHMARK_DOCUMENTS=100000 PAPERLESS_BENCHMARK_EXPLAIN=1 \
+  uv run pytest -o addopts= -qs --no-migrations paperless_testing/benchmark_browsing.py
+```
+
+The fixture generates OCR text, repeated dates, tags, unowned and owned
+documents, and direct and group shares. It compares the ordinary paginated API
+with the first browse page, a separate total and a cursor halfway through the
+visible results for each role. Median and p95 cover 20 warm in-process calls
+including JSON rendering; the timing header describes the last sample only.
+With `PAPERLESS_BENCHMARK_EXPLAIN=1`, Django runs `EXPLAIN (ANALYZE, BUFFERS)`
+on the first document query from each PostgreSQL warm-up request, outside
+the timing loop. Look for the `(created, id)` range in the
+index condition and compare rows scanned with rows returned.
+
+For live PostgreSQL statistics, add `pg_stat_statements` to the server's
+`shared_preload_libraries` **without removing existing entries**. Restart
+PostgreSQL if the setting changed, then have the database administrator run
+`CREATE EXTENSION IF NOT EXISTS pg_stat_statements;` in the Paperless database.
+This is optional and not part of application migrations. Compare snapshots
+before and after browsing without resetting other workloads' statistics:
+
+```sql
+SELECT queryid, calls, total_exec_time, mean_exec_time, rows, shared_blks_read
+FROM pg_stat_statements
+WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND query LIKE '%documents_document%'
+ORDER BY total_exec_time DESC LIMIT 20;
+```
+
+In browser DevTools, inspect `Server-Timing` with `PAPERLESS_SERVER_TIMING=true`
+and check `performance.getEntriesByName('documents:rows').at(-1)?.duration`.
+This measures from the list request to Angular rendering the rows, not the
+later total, thumbnails or metadata labels. Compare the same filters, sort,
+page size and user on the same machine. SQL time excludes fetching rows;
+serialization can include permission queries, so don't add the durations.
+
 ### Benchmarking the tag list
 
 From `src/`, run the opt-in benchmark against Django's test database:

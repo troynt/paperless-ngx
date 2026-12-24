@@ -884,6 +884,35 @@ describe('DocumentDetailComponent', () => {
     expect
   })
 
+  it('keeps a saved document open if the next page disappeared', () => {
+    initNormally()
+    const pending = new Subject<number>()
+    jest
+      .spyOn(documentService, 'patch')
+      .mockReturnValue(of({ ...doc, tags: [42] }))
+    jest.spyOn(documentListViewService, 'getNext').mockReturnValue(pending)
+    const load = jest
+      .spyOn(component as any, 'loadDocument')
+      .mockImplementation(() => {})
+    const close = jest.spyOn(openDocumentsService, 'closeDocument')
+    const info = jest.spyOn(toastService, 'showInfo')
+    component.saveEditNext()
+    TestBed.inject(WebsocketStatusService).onDocumentUpdated().next({
+      document_id: doc.id,
+      modified: '2026-02-17T00:00:00Z',
+    })
+    expect(load).not.toHaveBeenCalled()
+    pending.complete()
+    expect(component.documentForm.value.tags).toEqual([42])
+    expect(component.store.value.tags).toEqual([42])
+    expect(load).toHaveBeenCalledWith(doc.id, true)
+    expect(component.networkActive()).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+    expect(info).toHaveBeenCalledWith(
+      'Document saved. Could not open the next document.'
+    )
+  })
+
   it('should show toast error on save & next if error occurs', () => {
     currentUserHasObjectPermissions = true
     initNormally()
@@ -1132,6 +1161,25 @@ describe('DocumentDetailComponent', () => {
     openModal.componentInstance.confirmClicked.next()
     expect(toastSpy).toHaveBeenCalled()
     expect(modalCloseSpy).not.toHaveBeenCalled()
+  })
+
+  it('ignores repeated navigation while a detail page is loading', () => {
+    initNormally()
+    const next = jest
+      .spyOn(documentListViewService, 'getNext')
+      .mockReturnValue(of(100))
+    const previous = jest.spyOn(documentListViewService, 'getPrevious')
+    const patch = jest.spyOn(documentService, 'patch')
+    documentListViewService.isReloading = true
+    component.nextDoc()
+    component.previousDoc()
+    component.saveEditNext()
+    expect(next).not.toHaveBeenCalled()
+    expect(previous).not.toHaveBeenCalled()
+    expect(patch).not.toHaveBeenCalled()
+    documentListViewService.isReloading = false
+    component.nextDoc()
+    expect(next).toHaveBeenCalledTimes(1)
   })
 
   it('should support next doc', () => {

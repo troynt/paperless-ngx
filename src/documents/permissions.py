@@ -359,6 +359,26 @@ def permitted_object_ids(
         model.global_objects if include_deleted and has_soft_delete else model.objects
     )
     base_qs = manager.all().only("id", "owner")
+    return filter_permitted_objects(
+        base_qs,
+        user,
+        perm,
+        parent_field=parent_field,
+    ).values_list("id", flat=True)
+
+
+ModelT = TypeVar("ModelT", bound=Model)
+
+
+def filter_permitted_objects(
+    base_qs: QuerySet[ModelT],
+    user: User | None,
+    perm: str,
+    *,
+    parent_field: str | None = None,
+) -> QuerySet[ModelT]:
+    """Apply the permission predicate directly to an already scoped queryset."""
+    model = base_qs.model
 
     owner_field, key_field = "owner", "pk"
     if parent_field is not None:
@@ -367,17 +387,17 @@ def permitted_object_ids(
     unowned = Q(**{f"{owner_field}__isnull": True})
 
     if user is None or not getattr(user, "is_authenticated", False):
-        return base_qs.filter(unowned).values_list("id", flat=True)
+        return base_qs.filter(unowned)
 
     # Deactivated users get nothing, deactivated superusers included, so this
     # has to come before the superuser shortcut. guardian's
     # ObjectPermissionChecker denies inactive users, but get_objects_for_user
     # (the pattern this replaces) does not, so it would not be inherited.
     if not getattr(user, "is_active", False):
-        return base_qs.none().values_list("id", flat=True)
+        return base_qs.none()
 
     if getattr(user, "is_superuser", False):
-        return base_qs.values_list("id", flat=True)
+        return base_qs
 
     # Guardian's UserObjectPermission/GroupObjectPermission always store a bare
     # codename, but has_perm()-style callers commonly pass the qualified
@@ -404,16 +424,11 @@ def permitted_object_ids(
     ).values_list("object_pk", flat=True)
     permitted_keys = user_keys.union(group_keys, all=True)
 
-    return (
-        base_qs.annotate(permitted_key=Cast(key_field, CharField(max_length=64)))
-        .filter(
-            Q(**{owner_field: user.pk}) | unowned | Q(permitted_key__in=permitted_keys),
-        )
-        .values_list("id", flat=True)
+    return base_qs.alias(
+        permitted_key=Cast(key_field, CharField(max_length=64)),
+    ).filter(
+        Q(**{owner_field: user.pk}) | unowned | Q(permitted_key__in=permitted_keys),
     )
-
-
-ModelT = TypeVar("ModelT", bound=Model)
 
 
 def annotate_authorizing_fields(

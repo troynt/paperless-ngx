@@ -149,6 +149,7 @@ export interface Document extends ObjectWithPermissions {
   archive_serial_number?: number
 
   notes?: DocumentNote[]
+  note_count?: number
 
   __search_hit__?: SearchHit
 

@@ -1,4 +1,10 @@
-import { inject, Injectable, signal } from '@angular/core'
+import {
+  afterNextRender,
+  inject,
+  Injectable,
+  Injector,
+  signal,
+} from '@angular/core'
 import { ParamMap, Router, UrlTree } from '@angular/router'
 import { Observable, shareReplay, Subject, takeUntil, tap } from 'rxjs'
 import {
@@ -9,7 +15,9 @@ import {
 } from '../data/document'
 import { FilterRule } from '../data/filter-rule'
 import {
+  BrowsePage,
   FilterCountField,
+  Results,
   SelectionData,
   SelectionDataItem,
 } from '../data/results'
@@ -120,6 +128,7 @@ export interface ListViewState {
   providedIn: 'root',
 })
 export class DocumentListViewService {
+  private readonly injector = inject(Injector)
   private documentService = inject(DocumentService)
   private settings = inject(SettingsService)
   private router = inject(Router)
@@ -127,6 +136,14 @@ export class DocumentListViewService {
   isReloading: boolean = false
   initialized: boolean = false
   error: string = null
+  private navigation?: Pick<
+    BrowsePage<Document>,
+    'next_cursor' | 'previous_cursor' | 'has_next' | 'has_previous'
+  >
+  private readonly cancelTotal = new Subject<void>()
+  private totalPending = false
+  private onTotal?: () => void
+  totalError = false
   private readonly stateVersion = signal(0)
 
   rangeSelectionAnchorIndex: number
@@ -277,7 +294,7 @@ export class DocumentListViewService {
       ?.filter((doc) => !this.excluded.has(doc.id))
       .forEach((doc) => this.selected.add(doc.id))
 
-    if (!this.collectionSize) {
+    if (this.collectionSize === 0) {
       this.selectNone()
     }
   }
@@ -294,16 +311,26 @@ export class DocumentListViewService {
 
   public cancelPending(): void {
     this.unsubscribeNotifier.next(true)
+    this.cancelTotal.next()
+    this.onTotal = undefined
+    this.totalPending = false
+    if (this.isReloading) this.initialized = false
+    this.isReloading = false
     this.clearFilterCounts()
   }
 
   activateSavedView(view: SavedView) {
+    // Our own URL updates also emit queryParamMap. Don't cancel the total
+    // or discard the freshly returned cursors when echoing the same view.
+    if (this._activeSavedViewId !== (view?.id ?? null)) {
+      this.cancelPending()
+      this.navigation = undefined
+    }
     this.rangeSelectionAnchorIndex = this.lastRangeSelectionToIndex = null
     if (view) {
       this._activeSavedViewId = view.id
       this.loadSavedView(view)
     } else {
-      if (this._activeSavedViewId !== null) this.clearFilterCounts()
       this._activeSavedViewId = null
     }
     this.markChanged()
@@ -312,7 +339,9 @@ export class DocumentListViewService {
   activateSavedViewWithQueryParams(view: SavedView, queryParams: ParamMap) {
     const viewState = paramsToViewState(queryParams)
     this.activateSavedView(view)
-    this.currentPage = viewState.currentPage
+    // The route reloads once after applying the complete saved view.
+    this.activeListViewState.currentPage = viewState.currentPage
+    this.markChanged()
   }
 
   /**
@@ -326,6 +355,7 @@ export class DocumentListViewService {
     pageSize: number
   ) {
     this.cancelPending()
+    this.navigation = undefined
     this.rangeSelectionAnchorIndex = this.lastRangeSelectionToIndex = null
     this._activeSavedViewId = view.id
     this.applySavedViewConfig(view)
@@ -390,20 +420,66 @@ export class DocumentListViewService {
       this.activeListViewState.currentPage = newState.currentPage
       this.markChanged()
       this.reload(null, paramsEmpty) // update the params if there aren't any
+    } else if (
+      this.collectionSize == null &&
+      !this.isReloading &&
+      !this.totalError
+    ) {
+      this.loadTotal()
     }
   }
 
-  reload(onFinish?, updateQueryParams: boolean = true) {
+  reload(onFinish?: () => void, updateQueryParams: boolean = true) {
     this.clearFilterCounts()
+    this.cancelTotal.next()
+    this.onTotal = onFinish
+    this.totalPending = false
+    this.totalError = false
+    this.activeListViewState.collectionSize = null
     // A new query's total isn't comparable to the previous query's.
-    this.loadPage(null, onFinish, updateQueryParams)
+    this.loadPage(null, updateQueryParams)
+  }
+
+  private finishTotal() {
+    const callback = this.onTotal
+    this.onTotal = undefined
+    callback?.()
+  }
+
+  loadTotal() {
+    if (this.totalPending) return
+    const state = this.activeListViewState
+    this.totalError = false
+    this.totalPending = true
+    this.markChanged()
+    this.documentService
+      .getTotal(state.filterRules)
+      .pipe(takeUntil(this.cancelTotal))
+      .subscribe({
+        next: (total) => {
+          this.totalPending = false
+          state.collectionSize = total
+          this.syncSelectedToCurrentPage()
+          this.markChanged()
+          this.finishTotal()
+        },
+        error: () => {
+          this.totalPending = false
+          this.totalError = true
+          this.markChanged()
+        },
+      })
   }
 
   private loadPage(
     previousCount: number | null = this.activeListViewState.collectionSize,
-    onFinish?,
-    updateQueryParams = true
+    updateQueryParams = true,
+    cursor?: string,
+    onRows?: (loaded: boolean) => void
   ) {
+    const start = performance.now()
+    let received = false
+    this.navigation = undefined
     this.unsubscribeNotifier.next(true)
     this.isReloading = true
     this.error = null
@@ -416,24 +492,40 @@ export class DocumentListViewService {
         activeListViewState.sortField,
         activeListViewState.sortReverse,
         activeListViewState.filterRules,
-        { truncate_content: true }
+        { browse: true, cursor }
       )
       .pipe(takeUntil(this.unsubscribeNotifier))
       .subscribe({
-        next: (result) => {
+        next: (result: Results<Document> | BrowsePage<Document>) => {
+          received = true
           this.initialized = true
           this.isReloading = false
-          if (
-            previousCount != null &&
-            previousCount !== result.count &&
-            this.countRequests.size > 0
-          ) {
-            this.clearFilterCounts()
+          if ('count' in result) {
+            if (
+              previousCount != null &&
+              previousCount !== result.count &&
+              this.countRequests.size > 0
+            ) {
+              this.clearFilterCounts()
+            }
+            activeListViewState.collectionSize = result.count
+          } else {
+            this.navigation = result
           }
-          activeListViewState.collectionSize = result.count
           activeListViewState.documents = result.results
           this.syncSelectedToCurrentPage()
           this.markChanged()
+          if (performance.measure) {
+            afterNextRender(
+              () => {
+                if (this.documents === result.results) {
+                  performance.clearMeasures('documents:rows')
+                  performance.measure('documents:rows', { start })
+                }
+              },
+              { injector: this.injector }
+            )
+          }
 
           if (updateQueryParams && !this._activeSavedViewId) {
             let base = ['/documents']
@@ -448,19 +540,29 @@ export class DocumentListViewService {
             })
           }
 
-          if (onFinish) {
-            onFinish()
+          onRows?.(true)
+          if (activeListViewState.collectionSize == null) {
+            this.loadTotal()
+          } else {
+            this.finishTotal()
           }
           this.rangeSelectionAnchorIndex = this.lastRangeSelectionToIndex = null
           this.markChanged()
         },
+        complete: () => {
+          if (!received) onRows?.(false)
+        },
         error: (error) => {
           this.isReloading = false
+          if (onRows) {
+            onRows(false)
+            return
+          }
           if (activeListViewState.currentPage != 1 && error.status == 404) {
             // this happens when applying a filter: the current page might not be available anymore due to the reduced result set.
             activeListViewState.currentPage = 1
             this.markChanged()
-            this.reload(onFinish, updateQueryParams)
+            this.reload(this.onTotal, updateQueryParams)
           } else if (
             activeListViewState.sortField.indexOf('custom_field') === 0 &&
             !this.settings
@@ -563,11 +665,54 @@ export class DocumentListViewService {
   }
 
   set currentPage(page: number) {
+    this.movePage(page)
+  }
+
+  get hasNextPage() {
+    this.trackState()
+    return this.navigation?.has_next ?? this.currentPage < this.getLastPage()
+  }
+
+  get hasPreviousPage() {
+    this.trackState()
+    return this.navigation?.has_previous ?? this.currentPage > 1
+  }
+
+  private movePage(page: number, onRows?: (loaded: boolean) => void) {
     if (this.activeListViewState.currentPage == page) return
+    const state = this.activeListViewState
+    const navigation = this.navigation
+    const previousPage = state.currentPage
+    const delta = page - this.currentPage
+    const cursor =
+      delta === 1
+        ? this.navigation?.next_cursor
+        : delta === -1
+          ? this.navigation?.previous_cursor
+          : undefined
     this.activeListViewState.currentPage = page
     this.markChanged()
-    this.loadPage()
-    this.saveDocumentListView()
+    this.loadPage(
+      this.collectionSize,
+      !onRows,
+      cursor,
+      onRows
+        ? (loaded) => {
+            if (
+              !loaded &&
+              state === this.activeListViewState &&
+              state.currentPage === page
+            ) {
+              state.currentPage = previousPage
+              this.navigation = navigation
+              this.markChanged()
+            }
+            if (loaded) this.saveDocumentListView()
+            onRows(loaded)
+          }
+        : undefined
+    )
+    if (!onRows) this.saveDocumentListView()
   }
 
   get documents(): Document[] {
@@ -594,9 +739,10 @@ export class DocumentListViewService {
   }
 
   get selectedCount(): number {
-    if (!this.allSelected || this.collectionSize == null) {
+    if (!this.allSelected) {
       return this.selected.size
     }
+    if (this.collectionSize == null) return 0
     return Math.max(0, this.collectionSize - this.excluded.size)
   }
 
@@ -703,9 +849,7 @@ export class DocumentListViewService {
     if (this.documents) {
       let index = this.documents.findIndex((d) => d.id == doc)
       return (
-        index != -1 &&
-        (this.currentPage < this.getLastPage() ||
-          index + 1 < this.documents.length)
+        index != -1 && (this.hasNextPage || index + 1 < this.documents.length)
       )
     }
   }
@@ -713,7 +857,7 @@ export class DocumentListViewService {
   hasPrevious(doc: number) {
     if (this.documents) {
       let index = this.documents.findIndex((d) => d.id == doc)
-      return index != -1 && !(index == 0 && this.currentPage == 1)
+      return index != -1 && (index > 0 || this.hasPreviousPage)
     }
   }
 
@@ -725,10 +869,10 @@ export class DocumentListViewService {
         if (index != -1 && index + 1 < this.documents.length) {
           nextDocId.next(this.documents[index + 1].id)
           nextDocId.complete()
-        } else if (index != -1 && this.currentPage < this.getLastPage()) {
-          this.currentPage += 1
-          this.reload(() => {
-            nextDocId.next(this.documents[0].id)
+        } else if (index != -1 && this.hasNextPage) {
+          this.movePage(this.currentPage + 1, (loaded) => {
+            if (loaded && this.documents.length)
+              nextDocId.next(this.documents[0].id)
             nextDocId.complete()
           })
         } else {
@@ -745,13 +889,14 @@ export class DocumentListViewService {
       if (this.documents != null) {
         let index = this.documents.findIndex((d) => d.id == currentDocId)
 
-        if (index != 0) {
+        if (index > 0) {
           prevDocId.next(this.documents[index - 1].id)
           prevDocId.complete()
-        } else if (this.currentPage > 1) {
-          this.currentPage -= 1
-          this.reload(() => {
-            prevDocId.next(this.documents[this.documents.length - 1].id)
+        } else if (index === 0 && this.hasPreviousPage) {
+          this.movePage(this.currentPage - 1, (loaded) => {
+            if (loaded && this.documents.length) {
+              prevDocId.next(this.documents[this.documents.length - 1].id)
+            }
             prevDocId.complete()
           })
         } else {
@@ -792,6 +937,7 @@ export class DocumentListViewService {
   }
 
   selectAll() {
+    if (this.collectionSize == null) return
     this.activeListViewState.allSelected = true
     this.excluded.clear()
     this.syncSelectedToCurrentPage()

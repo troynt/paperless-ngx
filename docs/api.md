@@ -60,6 +60,23 @@ The REST api provides five different forms of authentication.
     [here](advanced_usage.md#openid-connect-and-social-authentication) for more
     information on social accounts.
 
+## Browsing documents
+
+`GET /api/documents/?browse=true&page=1&ordering=-created` returns compact
+`results` with a 550-character maximum OCR preview and permission-aware
+`note_count` instead of note bodies. Use `has_next` and `has_previous` to
+enable navigation. Increment or decrement `page` and pass the corresponding
+`next_cursor` or `previous_cursor` as `cursor` when present. Keep filters,
+ordering and page size unchanged. Cursors are positions, not access grants.
+Each request checks visibility again.
+
+Ordinary and browse pages use the same ID tie-breaker for equal sort values.
+Created, added, modified, title and ID sorts support cursors in both directions.
+Other sorts and direct page links use offsets. For an exact count, call
+`GET /api/documents/total/` with the same filters, without paging or ordering.
+Tantivy searches still return `count` with their ranked page; don't request
+a separate total for them.
+
 ## Searching for documents
 
 Full text searching is available on the `/api/documents/` endpoint. The

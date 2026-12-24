@@ -207,6 +207,9 @@ MIDDLEWARE = [
 if get_bool_from_env("PAPERLESS_ENABLE_COMPRESSION", "yes"):  # pragma: no cover
     MIDDLEWARE.insert(0, "paperless.middleware.StreamAwareCompressionMiddleware")
 
+if get_bool_from_env("PAPERLESS_SERVER_TIMING", "NO"):
+    MIDDLEWARE.insert(0, "paperless.middleware.ServerTimingMiddleware")
+
 ROOT_URLCONF = "paperless.urls"
 
 

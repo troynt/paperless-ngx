@@ -114,6 +114,7 @@ describe('DocumentListViewService', () => {
 
   afterEach(() => {
     documentListViewService.cancelPending()
+    localStorage.removeItem(DOCUMENT_LIST_SERVICE.CURRENT_VIEW_CONFIG)
     httpTestingController.verify()
     sessionStorage.clear()
   })
@@ -122,6 +123,77 @@ describe('DocumentListViewService', () => {
     subscriptions?.forEach((subscription) => {
       subscription.unsubscribe()
     })
+  })
+
+  it('shows rows before the total, reuses it across cursor navigation and cancels obsolete counts', () => {
+    const list = documentListViewService
+    const url = `${environment.apiBaseUrl}documents/`
+    list.reload()
+    httpTestingController
+      .expectOne((r) => r.url === url)
+      .flush({
+        results: documents.slice(0, 2),
+        has_next: true,
+        next_cursor: 'forward',
+      })
+    const count = httpTestingController.expectOne(`${url}total/`)
+    list.activateSavedView(null)
+    expect(list.documents).toEqual(documents.slice(0, 2))
+    expect(list.collectionSize).toBeNull()
+    expect(list.hasNextPage).toBe(true)
+    list.currentPage++
+    httpTestingController
+      .expectOne((r) => r.params.get('cursor') === 'forward')
+      .flush({
+        results: documents.slice(2, 4),
+        has_previous: true,
+        previous_cursor: 'back',
+      })
+    list.currentPage--
+    httpTestingController
+      .expectOne((r) => r.params.get('cursor') === 'back')
+      .flush({
+        results: documents.slice(0, 2),
+        has_next: true,
+      })
+    expect(count.cancelled).toBe(false)
+    list.setFilterRules(filterRules, true)
+    expect(count.cancelled).toBe(true)
+    httpTestingController
+      .expectOne((r) => r.url === url && !r.params.has('cursor'))
+      .flush({
+        results: documents,
+        has_next: false,
+      })
+    httpTestingController.expectOne(`${url}total/?tags__id__all=9`).flush(6)
+    expect(list.collectionSize).toBe(6)
+  })
+
+  it('keeps rows usable on a count failure and enables select all after retry', () => {
+    const list = documentListViewService
+    const url = `${environment.apiBaseUrl}documents/`
+    const onTotal = jest.fn()
+    list.reload(onTotal)
+    httpTestingController
+      .expectOne((r) => r.url === url)
+      .flush({
+        results: documents,
+        has_next: true,
+        next_cursor: 'next',
+      })
+    httpTestingController
+      .expectOne(`${url}total/`)
+      .flush(null, { status: 503, statusText: 'Unavailable' })
+    expect(list.totalError).toBe(true)
+    expect(onTotal).not.toHaveBeenCalled()
+    expect(list.documents).toEqual(documents)
+    list.selectAll()
+    expect(list.allSelected).toBe(false)
+    list.loadTotal()
+    httpTestingController.expectOne(`${url}total/`).flush(84)
+    expect(onTotal).toHaveBeenCalledTimes(1)
+    list.selectAll()
+    expect(list.selectedCount).toBe(84)
   })
 
   it.each([false, true])(
@@ -164,7 +236,7 @@ describe('DocumentListViewService', () => {
     expect(documentListViewService.currentPage).toEqual(1)
     documentListViewService.reload()
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush(full_results)
@@ -277,12 +349,12 @@ describe('DocumentListViewService', () => {
   it('should handle error on page request out of range', () => {
     documentListViewService.currentPage = 50
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=50&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=50&page_size=50&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush([], { status: 404, statusText: 'Unexpected error' })
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     expect(documentListViewService.currentPage).toEqual(1)
@@ -299,21 +371,18 @@ describe('DocumentListViewService', () => {
     ]
     documentListViewService.setFilterRules(filterRulesAny)
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&tags__id__in=${tags__id__in}`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true&tags__id__in=${tags__id__in}`
     )
     expect(req.request.method).toEqual('GET')
     req.flush(
-      { archive_serial_number: 'hello' },
+      { archive_serial_number: ['Invalid number'] },
       { status: 404, statusText: 'Unexpected error' }
     )
-    req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
-    )
-    expect(req.request.method).toEqual('GET')
+    expect(documentListViewService.error).toBe('ASN: Invalid number')
     // reset the list
     documentListViewService.setFilterRules([])
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
   })
 
@@ -321,7 +390,7 @@ describe('DocumentListViewService', () => {
     documentListViewService.currentPage = 1
     documentListViewService.sortField = 'custom_field_999'
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-custom_field_999&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-custom_field_999&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush(
@@ -330,7 +399,7 @@ describe('DocumentListViewService', () => {
     )
     // resets itself
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
   })
 
@@ -345,7 +414,7 @@ describe('DocumentListViewService', () => {
     ]
     documentListViewService.setFilterRules(filterRulesAny)
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&tags__id__in=${tags__id__in}`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true&tags__id__in=${tags__id__in}`
     )
     expect(req.request.method).toEqual('GET')
     req.flush('Generic error', { status: 404, statusText: 'Unexpected error' })
@@ -353,7 +422,7 @@ describe('DocumentListViewService', () => {
     // reset the list
     documentListViewService.setFilterRules([])
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
   })
 
@@ -362,7 +431,7 @@ describe('DocumentListViewService', () => {
     expect(documentListViewService.sortReverse).toBeTruthy()
     documentListViewService.setSort('added', false)
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=added&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=added&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     expect(documentListViewService.sortField).toEqual('added')
@@ -370,12 +439,12 @@ describe('DocumentListViewService', () => {
 
     documentListViewService.sortField = 'created'
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=created&browse=true`
     )
     expect(documentListViewService.sortField).toEqual('created')
     documentListViewService.sortReverse = true
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     expect(documentListViewService.sortReverse).toBeTruthy()
@@ -418,7 +487,7 @@ describe('DocumentListViewService', () => {
     const req = httpTestingController.expectOne(
       `${environment.apiBaseUrl}documents/?page=${page}&page_size=${
         documentListViewService.pageSize
-      }&ordering=${reverse ? '-' : ''}${sort}&truncate_content=true`
+      }&ordering=${reverse ? '-' : ''}${sort}&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     expect(documentListViewService.currentPage).toEqual(page)
@@ -435,7 +504,7 @@ describe('DocumentListViewService', () => {
     }
     documentListViewService.loadFromQueryParams(convertToParamMap(params))
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=${documentListViewService.currentPage}&page_size=${documentListViewService.pageSize}&ordering=-added&truncate_content=true&tags__id__all=${tags__id__all}`
+      `${environment.apiBaseUrl}documents/?page=${documentListViewService.currentPage}&page_size=${documentListViewService.pageSize}&ordering=-added&browse=true&tags__id__all=${tags__id__all}`
     )
     expect(req.request.method).toEqual('GET')
     expect(documentListViewService.filterRules).toEqual([
@@ -450,7 +519,7 @@ describe('DocumentListViewService', () => {
   it('should use filter rules to update query params', () => {
     documentListViewService.setFilterRules(filterRules)
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=${documentListViewService.currentPage}&page_size=${documentListViewService.pageSize}&ordering=-created&truncate_content=true&tags__id__all=${tags__id__all}`
+      `${environment.apiBaseUrl}documents/?page=${documentListViewService.currentPage}&page_size=${documentListViewService.pageSize}&ordering=-created&browse=true&tags__id__all=${tags__id__all}`
     )
     expect(req.request.method).toEqual('GET')
   })
@@ -459,7 +528,7 @@ describe('DocumentListViewService', () => {
     documentListViewService.currentPage = 2
     let req = httpTestingController.expectOne((request) =>
       request.urlWithParams.startsWith(
-        `${environment.apiBaseUrl}documents/?page=2&page_size=50&ordering=-created&truncate_content=true`
+        `${environment.apiBaseUrl}documents/?page=2&page_size=50&ordering=-created&browse=true`
       )
     )
     expect(req.request.method).toEqual('GET')
@@ -468,7 +537,7 @@ describe('DocumentListViewService', () => {
     documentListViewService.setFilterRules(filterRules, true)
 
     const filteredReqs = httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&tags__id__all=${tags__id__all}`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true&tags__id__all=${tags__id__all}`
     )
     expect(filteredReqs).toHaveLength(1)
     filteredReqs[0].flush(full_results)
@@ -478,7 +547,7 @@ describe('DocumentListViewService', () => {
   it('should support quick filter', () => {
     documentListViewService.quickFilter(filterRules)
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=${documentListViewService.currentPage}&page_size=${documentListViewService.pageSize}&ordering=-created&truncate_content=true&tags__id__all=${tags__id__all}`
+      `${environment.apiBaseUrl}documents/?page=${documentListViewService.currentPage}&page_size=${documentListViewService.pageSize}&ordering=-created&browse=true&tags__id__all=${tags__id__all}`
     )
     expect(req.request.method).toEqual('GET')
   })
@@ -500,22 +569,26 @@ describe('DocumentListViewService', () => {
       view,
       convertToParamMap(params)
     )
+    httpTestingController.expectNone(
+      (req) => req.url === `${environment.apiBaseUrl}documents/`
+    )
+    documentListViewService.reload()
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=${page}&page_size=${documentListViewService.pageSize}&ordering=-added&truncate_content=true&tags__id__all=${tags__id__all}`
+      `${environment.apiBaseUrl}documents/?page=${page}&page_size=${documentListViewService.pageSize}&ordering=-added&browse=true&tags__id__all=${tags__id__all}`
     )
     expect(req.request.method).toEqual('GET')
     // reset the list
     documentListViewService.currentPage = 1
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-added&truncate_content=true&tags__id__all=9`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-added&browse=true&tags__id__all=9`
     )
     documentListViewService.setFilterRules([])
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-added&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-added&browse=true`
     )
     documentListViewService.sortField = 'created'
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     documentListViewService.activateSavedView(null)
   })
@@ -547,12 +620,10 @@ describe('DocumentListViewService', () => {
       .getNext(documents[1].id)
       .subscribe((docId) => (nextDocId = docId))
     // crossing the page uses the view's sort + filters and the given page size
-    // (the currentPage setter reloads too, so the first request is cancelled)
-    const reqs = httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=2&page_size=2&ordering=-added&truncate_content=true&tags__id__all=${tags__id__all}`
+    const request = httpTestingController.expectOne(
+      `${environment.apiBaseUrl}documents/?page=2&page_size=2&ordering=-added&browse=true&tags__id__all=${tags__id__all}`
     )
-    expect(reqs.length).toBeGreaterThan(0)
-    reqs[reqs.length - 1].flush({
+    request.flush({
       count: documents.length,
       results: documents.slice(2, 4),
     })
@@ -560,15 +631,47 @@ describe('DocumentListViewService', () => {
     documentListViewService.activateSavedView(null)
   })
 
+  it.each([404, 503])(
+    'keeps the current document and cursor on page error %i',
+    (status) => {
+      const list = documentListViewService
+      const url = `${environment.apiBaseUrl}documents/`
+      list.reload()
+      httpTestingController
+        .expectOne((r) => r.url === url)
+        .flush({
+          results: documents.slice(0, 2),
+          has_next: true,
+          next_cursor: 'next',
+        })
+      httpTestingController.expectOne(`${url}total/`).flush(6)
+      const next = jest.fn()
+      const complete = jest.fn()
+      list.getNext(documents[1].id).subscribe({ next, complete })
+      httpTestingController
+        .expectOne((r) => r.params.get('cursor') === 'next')
+        .flush(null, { status, statusText: 'Unavailable' })
+      expect(complete).toHaveBeenCalledTimes(1)
+      expect(next).not.toHaveBeenCalled()
+      expect(list.currentPage).toBe(1)
+      expect(list.documents).toEqual(documents.slice(0, 2))
+      list.getNext(documents[1].id).subscribe(next)
+      httpTestingController
+        .expectOne((r) => r.params.get('cursor') === 'next')
+        .flush({ results: documents.slice(2, 4), has_previous: true })
+      expect(next).toHaveBeenCalledWith(documents[2].id)
+    }
+  )
+
   it('should support navigating next / previous', () => {
     documentListViewService.setFilterRules([])
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(documentListViewService.currentPage).toEqual(1)
     documentListViewService.pageSize = 3
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush({
@@ -621,24 +724,22 @@ describe('DocumentListViewService', () => {
     expect(documentListViewService.currentPage).toEqual(1)
     documentListViewService.pageSize = 3
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&browse=true`
     )
     jest
       .spyOn(documentListViewService, 'getLastPage')
       .mockReturnValue(Math.ceil(documents.length / 3))
-    const reloadSpy = jest.spyOn(documentListViewService, 'reload')
     documentListViewService
       .getNext(documents[documents.length - 1].id)
       .subscribe({
         next: () => {},
         complete: () => {},
       })
-    expect(reloadSpy).toHaveBeenCalled()
     expect(documentListViewService.currentPage).toEqual(2)
     const reqs = httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=2&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=2&page_size=3&ordering=-created&browse=true`
     )
-    expect(reqs.length).toBeGreaterThan(0)
+    expect(reqs).toHaveLength(1)
   })
 
   it('should not return previous doc when documents is null', () => {
@@ -671,23 +772,21 @@ describe('DocumentListViewService', () => {
       .mockReturnValue(documents)
     documentListViewService.currentPage = 2
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=2&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=2&page_size=50&ordering=-created&browse=true`
     )
     documentListViewService.pageSize = 3
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=2&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=2&page_size=3&ordering=-created&browse=true`
     )
-    const reloadSpy = jest.spyOn(documentListViewService, 'reload')
     documentListViewService.getPrevious(1).subscribe({
       next: () => {},
       complete: () => {},
     })
-    expect(reloadSpy).toHaveBeenCalled()
     expect(documentListViewService.currentPage).toEqual(1)
     const reqs = httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&browse=true`
     )
-    expect(reqs.length).toBeGreaterThan(0)
+    expect(reqs).toHaveLength(1)
   })
 
   it('should update page size from settings', () => {
@@ -698,7 +797,7 @@ describe('DocumentListViewService', () => {
   it('should support select a document', () => {
     documentListViewService.reload()
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush(full_results)
@@ -711,7 +810,7 @@ describe('DocumentListViewService', () => {
   it('should support select all', () => {
     documentListViewService.reload()
     const reloadReq = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(reloadReq.request.method).toEqual('GET')
     reloadReq.flush(full_results)
@@ -727,7 +826,7 @@ describe('DocumentListViewService', () => {
   it('should support select page', () => {
     documentListViewService.pageSize = 3
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush({
@@ -742,7 +841,7 @@ describe('DocumentListViewService', () => {
   it('should support select range', () => {
     documentListViewService.reload()
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush(full_results)
@@ -757,7 +856,7 @@ describe('DocumentListViewService', () => {
   it('should exclude a toggled document while keeping all-selected mode', () => {
     documentListViewService.reload()
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     req.flush(full_results)
 
@@ -781,7 +880,7 @@ describe('DocumentListViewService', () => {
   it('should preserve exclusions across pages', () => {
     documentListViewService.pageSize = 3
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&browse=true`
     )
     req.flush({ count: documents.length, results: documents.slice(0, 3) })
 
@@ -789,7 +888,7 @@ describe('DocumentListViewService', () => {
     documentListViewService.toggleSelected(documents[0])
     documentListViewService.currentPage = 2
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=2&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=2&page_size=3&ordering=-created&browse=true`
     )
     req.flush({ count: documents.length, results: documents.slice(3, 6) })
 
@@ -801,7 +900,7 @@ describe('DocumentListViewService', () => {
 
     documentListViewService.currentPage = 1
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=3&ordering=-created&browse=true`
     )
     req.flush({ count: documents.length, results: documents.slice(0, 3) })
 
@@ -812,7 +911,7 @@ describe('DocumentListViewService', () => {
   it('should clear exclusions when filters change', () => {
     documentListViewService.reload()
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     req.flush(full_results)
     documentListViewService.selectAll()
@@ -820,7 +919,7 @@ describe('DocumentListViewService', () => {
 
     documentListViewService.setFilterRules(filterRules)
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&tags__id__all=9`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true&tags__id__all=9`
     )
     req.flush({ count: 3, results: documents.slice(0, 3) })
 
@@ -830,7 +929,7 @@ describe('DocumentListViewService', () => {
 
     documentListViewService.setFilterRules([])
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     req.flush(full_results)
   })
@@ -838,7 +937,7 @@ describe('DocumentListViewService', () => {
   it('should clear all-selected mode when selecting a range', () => {
     documentListViewService.reload()
     const req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     req.flush(full_results)
 
@@ -858,7 +957,7 @@ describe('DocumentListViewService', () => {
   it('should support selection range reduction', () => {
     documentListViewService.reload()
     let req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(req.request.method).toEqual('GET')
     req.flush(full_results)
@@ -868,7 +967,7 @@ describe('DocumentListViewService', () => {
 
     documentListViewService.setFilterRules(filterRules)
     req = httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&tags__id__all=9`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true&tags__id__all=9`
     )
     req.flush({
       count: 3,
@@ -879,13 +978,13 @@ describe('DocumentListViewService', () => {
   })
 
   it('cancels the previous list request on reload', () => {
-    documentListViewService.reload()
+    documentListViewService.setFilterRules(filterRules, true)
     const previous = httpTestingController.expectOne(
       (r) => r.url === `${environment.apiBaseUrl}documents/`
     )
     documentListViewService.reload()
     httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true&tags__id__all=9`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true&tags__id__all=9`
     )
     expect(previous.cancelled).toBe(true)
   })
@@ -904,7 +1003,7 @@ describe('DocumentListViewService', () => {
     documentListViewService.setFilterRules([])
     expect(documentListViewService.sortField).toEqual('created')
     httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
   })
 
@@ -931,11 +1030,11 @@ describe('DocumentListViewService', () => {
     expect(localStorageSpy).toHaveBeenCalled()
     // reload triggered
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     documentListViewService.displayFields = null
     httpTestingController.match(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     expect(documentListViewService.displayFields).toEqual(
       DEFAULT_DISPLAY_FIELDS.filter((f) => f.id !== DisplayField.ADDED).map(
@@ -980,7 +1079,7 @@ describe('DocumentListViewService', () => {
   it('should generate quick filter URL preserving default state', () => {
     documentListViewService.reload()
     httpTestingController.expectOne(
-      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&truncate_content=true`
+      `${environment.apiBaseUrl}documents/?page=1&page_size=50&ordering=-created&browse=true`
     )
     const urlTree = documentListViewService.getQuickFilterUrl(filterRules)
     expect(urlTree).toBeDefined()

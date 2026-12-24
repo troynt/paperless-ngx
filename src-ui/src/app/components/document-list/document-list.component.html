@@ -9,7 +9,7 @@
     <div ngbDropdownMenu aria-labelledby="dropdownSelectMobile" class="shadow">
       <button ngbDropdownItem (click)="list.selectNone()" i18n>Select none</button>
       <button ngbDropdownItem (click)="list.selectPage()" i18n>Select page</button>
-      <button ngbDropdownItem (click)="list.selectAll()" i18n>Select all</button>
+      <button ngbDropdownItem [disabled]="list.collectionSize === null" (click)="list.selectAll()" i18n>Select all</button>
     </div>
   </div>
   <div class="d-none d-sm-flex flex-fill me-3">
@@ -25,7 +25,7 @@
       <button class="btn btn-sm btn-outline-primary" (click)="list.selectPage()">
         <pngx-bs-icon name="file-earmark-check" class="me-1"></pngx-bs-icon><ng-container i18n>Page</ng-container>
       </button>
-      <button class="btn btn-sm btn-outline-primary" (click)="list.selectAll()">
+      <button class="btn btn-sm btn-outline-primary" [disabled]="list.collectionSize === null" (click)="list.selectAll()">
         <pngx-bs-icon name="check-all" class="me-1"></pngx-bs-icon><ng-container i18n>All</ng-container>
       </button>
     </div>
@@ -129,11 +129,15 @@
         <div class="spinner-border spinner-border-sm me-2" role="status"></div>
         <ng-container i18n>Loading...</ng-container>
       }
-      @if (list.hasSelection) {
+      @if (list.hasSelection && list.collectionSize !== null) {
         <span i18n>{list.collectionSize, plural, =1 {Selected {{list.selectedCount}} of one document} other {Selected {{list.selectedCount}} of {{list.collectionSize || 0}} documents}}</span>
       }
       @if (!list.isReloading) {
-        @if (!list.hasSelection) {
+        @if (list.totalError) {
+          <button class="btn btn-link btn-sm" (click)="list.loadTotal()" i18n>Retry document count</button>
+        } @else if (list.collectionSize === null) {
+          <span role="status" i18n>Counting documents...</span>
+        } @else if (!list.hasSelection) {
           <span i18n>{list.collectionSize, plural, =1 {One document} other {{{list.collectionSize || 0}} documents}}</span>
           }&nbsp;@if (isFiltered) {
             &nbsp;<span i18n>(filtered)</span>
@@ -150,10 +154,12 @@
         </button>
       }
       </div>
-      @if (list.collectionSize) {
-        <ngb-pagination [pageSize]="list.pageSize" [collectionSize]="list.collectionSize" [(page)]="list.currentPage" [maxSize]="5"
-        [rotate]="true" aria-label="Default pagination" size="sm"></ngb-pagination>
-      }
+      <div class="btn-group btn-group-sm">
+        <button class="btn btn-outline-primary" [disabled]="list.isReloading || !list.hasPreviousPage"
+          (click)="list.currentPage = list.currentPage - 1" i18n>Previous</button>
+        <button class="btn btn-outline-primary" [disabled]="list.isReloading || !list.hasNextPage"
+          (click)="list.currentPage = list.currentPage + 1" i18n>Next</button>
+      </div>
     </div>
   </ng-template>
 
@@ -352,11 +358,11 @@
                 }
                 @if (activeDisplayFields.includes(DisplayField.NOTES) && notesEnabled) {
                   <td class="">
-                    @if (d.notes.length) {
+                    @if (d.note_count ?? d.notes?.length) {
                       <a routerLink="/documents/{{d.id}}/notes" class="btn btn-sm p-0">
                         <span class="badge rounded-pill bg-light border text-primary">
                           <pngx-bs-icon width="1.2em" height="1.2em" class="ms-1 me-1" name="chat-left-text"></pngx-bs-icon>
-                        {{d.notes.length}}</span>
+                        {{d.note_count ?? d.notes?.length}}</span>
                       </a>
                     }
                   </td>

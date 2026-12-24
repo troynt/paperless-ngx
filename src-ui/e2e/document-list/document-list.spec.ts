@@ -1,5 +1,36 @@
 import { expect, test } from '@playwright/test'
 
+test('navigate while the document total is pending', async ({ page }) => {
+  let releaseTotal: () => void
+  const pending = new Promise<void>((resolve) => (releaseTotal = resolve))
+  await page.route('**/api/documents/total/', async (route) => {
+    await pending
+    await route.continue()
+  })
+  await page.goto('/documents')
+  const list = page.locator('pngx-document-list')
+  const next = list.getByRole('button', { name: 'Next', exact: true }).first()
+  const previous = list
+    .getByRole('button', { name: 'Previous', exact: true })
+    .first()
+  try {
+    await expect(list).toContainText('Counting documents...')
+    await expect(previous).toBeDisabled()
+    const cursor = page.waitForRequest((request) =>
+      new URL(request.url()).searchParams.has('cursor')
+    )
+    await next.click()
+    await cursor
+    await expect(previous).toBeEnabled()
+    await previous.click()
+    await expect(next).toBeEnabled()
+    await expect(previous).toBeDisabled()
+  } finally {
+    releaseTotal()
+  }
+  await expect(list).toContainText('61 documents')
+})
+
 test('basic filtering', async ({ page }) => {
   await page.goto('/documents')
   await page.getByRole('button', { name: 'Tags' }).click()

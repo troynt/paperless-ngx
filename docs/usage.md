@@ -82,6 +82,11 @@ the list will allow you to perform the various bulk edit operations. The
 document list also includes a search bar that allows you to search for documents
 by title, ASN, and use advanced search syntax.
 
+Use **Previous** and **Next** to move through the list. For ordinary browsing,
+you can navigate or select individual rows before the total finishes loading.
+**Select all** needs the exact total. If counting fails, retry the count
+without reloading your results.
+
 The filter bar appears immediately. Hovering over a filter starts loading
 its options and any document counts without opening the menu. If you open
 it directly, loading starts then. A spinner shows while you wait.
@@ -107,6 +112,10 @@ The document detail page shows all the information about a single document.
 You can view the document, edit its metadata, assign tags, correspondents,
 document types, and custom fields. You can also view the document history,
 download the document or share it via a share link.
+
+If **Save & next** saves your changes but cannot load the next document,
+the current document stays open with the saved values, including any
+automatically removed inbox tags. You can retry navigation without saving again.
 
 ### Document File Versions
 

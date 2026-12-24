@@ -13,6 +13,7 @@ from django.db.models import Subquery
 from django.db.models import Window
 from django.db.models.functions import Coalesce
 from django.db.models.functions import RowNumber
+from django.db.models.functions import Substr
 
 from documents.models import Document
 
@@ -54,15 +55,23 @@ def annotate_effective_content(documents: QuerySet[Document]) -> QuerySet[Docume
     """
     if "effective_content" in documents.query.annotations:
         return documents
-    return documents.annotate(
-        effective_content=Coalesce(
-            Subquery(
-                versions_newest_first(
-                    Document.objects.filter(root_document=OuterRef("pk")),
-                ).values("content")[:1],
-            ),
-            F("content"),
+    return documents.annotate(effective_content=_effective_content())
+
+
+def _effective_content():
+    return Coalesce(
+        Subquery(
+            versions_newest_first(
+                Document.objects.filter(root_document=OuterRef("pk")),
+            ).values("content")[:1],
         ),
+        F("content"),
+    )
+
+
+def with_preview(documents: QuerySet[Document]) -> QuerySet[Document]:
+    return documents.defer("content").annotate(
+        preview=Substr(_effective_content(), 1, 550),
     )
 
 
