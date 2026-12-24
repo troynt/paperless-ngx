@@ -159,8 +159,9 @@ documents, and direct and group shares. It compares the ordinary paginated API
 with the first browse page, a separate total and a cursor halfway through the
 visible results for each role. Median and p95 cover 20 warm in-process calls
 including JSON rendering; the timing header describes the last sample only.
-The optional PostgreSQL plans use `EXPLAIN (ANALYZE, BUFFERS)` on synthetic
-data outside the timing loop. Look for the `(created, id)` range in the
+With `PAPERLESS_BENCHMARK_EXPLAIN=1`, Django runs `EXPLAIN (ANALYZE, BUFFERS)`
+on the first document query from each PostgreSQL warm-up request, outside
+the timing loop. Look for the `(created, id)` range in the
 index condition and compare rows scanned with rows returned.
 
 For live PostgreSQL statistics, add `pg_stat_statements` to the server's

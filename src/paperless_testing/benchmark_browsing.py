@@ -7,10 +7,12 @@ from datetime import timedelta
 from statistics import median
 from statistics import quantiles
 from time import perf_counter
+from unittest.mock import patch
 
 from django.contrib.auth.models import Group
 from django.contrib.auth.models import Permission
 from django.db import connection
+from django.db.models.sql.compiler import SQLCompiler
 from guardian.models import GroupObjectPermission
 from guardian.models import UserObjectPermission
 
@@ -79,30 +81,34 @@ def test_document_browsing(admin_client, admin_user, regular_user, settings):
                 "ANALYZE documents_document, documents_document_tags, guardian_userobjectpermission, guardian_groupobjectpermission",
             )
 
-    def measure(label, params, url="/api/documents/"):
-        plans = []
+    def warm_up(url, params):
+        if (
+            connection.vendor != "postgresql"
+            or os.getenv("PAPERLESS_BENCHMARK_EXPLAIN") != "1"
+        ):
+            return admin_client.get(url, params)
 
-        def explain(execute, sql, args, many, context):
-            if (
-                not plans
-                and 'FROM "documents_document"' in sql
-                and sql.startswith("SELECT")
-            ):
-                plans.append((sql, args))
-            return execute(sql, args, many, context)
+        # Capture the first document query before compilation, not the later prefetches.
+        query = None
+        execute_sql = SQLCompiler.execute_sql
 
-        with connection.execute_wrapper(explain):
+        def capture(compiler, *args, **kwargs):
+            nonlocal query
+            if query is None and compiler.query.model is Document:
+                query = compiler.query.clone()
+            return execute_sql(compiler, *args, **kwargs)
+
+        with patch.object(SQLCompiler, "execute_sql", capture):
             response = admin_client.get(url, params)
         assert response.status_code == 200
-        if (
-            plans
-            and connection.vendor == "postgresql"
-            and os.getenv("PAPERLESS_BENCHMARK_EXPLAIN") == "1"
-        ):
-            sql, args = plans[0]
-            with connection.cursor() as cursor:
-                cursor.execute("EXPLAIN (ANALYZE, BUFFERS) " + sql, args)
-                sys.stdout.write("\n".join(row[0] for row in cursor.fetchall()) + "\n")
+        assert query is not None, "No document query captured for EXPLAIN"
+        plan = query.explain(using=connection.alias, analyze=True, buffers=True)
+        sys.stdout.write(f"{plan}\n")
+        return response
+
+    def measure(label, params, url="/api/documents/"):
+        response = warm_up(url, params)
+        assert response.status_code == 200
         times = []
         for _ in range(20):
             start = perf_counter()
