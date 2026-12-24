@@ -159,6 +159,9 @@ documents, and direct and group shares. It compares the ordinary paginated API
 with the first browse page, a separate total and a cursor halfway through the
 visible results for each role. Median and p95 cover 20 warm in-process calls
 including JSON rendering; the timing header describes the last sample only.
+The browse `serialize` time includes permission queries. After visibility
+filtering, the serializer checks explicit change grants only for other owners'
+documents and looks up sharing status only for the requester's own documents.
 With `PAPERLESS_BENCHMARK_EXPLAIN=1`, Django runs `EXPLAIN (ANALYZE, BUFFERS)`
 on the first document query from each PostgreSQL warm-up request, outside
 the timing loop. Look for the `(created, id)` range in the
