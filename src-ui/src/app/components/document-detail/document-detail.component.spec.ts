@@ -884,6 +884,20 @@ describe('DocumentDetailComponent', () => {
     expect
   })
 
+  it('keeps a saved document open if the next page disappeared', () => {
+    initNormally()
+    jest.spyOn(documentService, 'patch').mockReturnValue(of(doc))
+    jest.spyOn(documentListViewService, 'getNext').mockReturnValue(of())
+    const close = jest.spyOn(openDocumentsService, 'closeDocument')
+    const info = jest.spyOn(toastService, 'showInfo')
+    component.saveEditNext()
+    expect(component.networkActive()).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+    expect(info).toHaveBeenCalledWith(
+      'Document saved. Could not open the next document.'
+    )
+  })
+
   it('should show toast error on save & next if error occurs', () => {
     currentUserHasObjectPermissions = true
     initNormally()

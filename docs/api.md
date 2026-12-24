@@ -70,6 +70,7 @@ enable navigation. Increment or decrement `page` and pass the corresponding
 ordering and page size unchanged. Cursors are positions, not access grants.
 Each request checks visibility again.
 
+Ordinary and browse pages use the same ID tie-breaker for equal sort values.
 Created, added, modified, title and ID sorts support cursors in both directions.
 Other sorts and direct page links use offsets. For an exact count, call
 `GET /api/documents/total/` with the same filters, without paging or ordering.

@@ -172,7 +172,8 @@ describe('DocumentListViewService', () => {
   it('keeps rows usable on a count failure and enables select all after retry', () => {
     const list = documentListViewService
     const url = `${environment.apiBaseUrl}documents/`
-    list.reload()
+    const onTotal = jest.fn()
+    list.reload(onTotal)
     httpTestingController
       .expectOne((r) => r.url === url)
       .flush({
@@ -184,11 +185,13 @@ describe('DocumentListViewService', () => {
       .expectOne(`${url}total/`)
       .flush(null, { status: 503, statusText: 'Unavailable' })
     expect(list.totalError).toBe(true)
+    expect(onTotal).not.toHaveBeenCalled()
     expect(list.documents).toEqual(documents)
     list.selectAll()
     expect(list.allSelected).toBe(false)
     list.loadTotal()
     httpTestingController.expectOne(`${url}total/`).flush(84)
+    expect(onTotal).toHaveBeenCalledTimes(1)
     list.selectAll()
     expect(list.selectedCount).toBe(84)
   })
@@ -613,18 +616,48 @@ describe('DocumentListViewService', () => {
       .getNext(documents[1].id)
       .subscribe((docId) => (nextDocId = docId))
     // crossing the page uses the view's sort + filters and the given page size
-    // (the currentPage setter reloads too, so the first request is cancelled)
-    const reqs = httpTestingController.match(
+    const request = httpTestingController.expectOne(
       `${environment.apiBaseUrl}documents/?page=2&page_size=2&ordering=-added&browse=true&tags__id__all=${tags__id__all}`
     )
-    expect(reqs.length).toBeGreaterThan(0)
-    reqs[reqs.length - 1].flush({
+    request.flush({
       count: documents.length,
       results: documents.slice(2, 4),
     })
     expect(nextDocId).toEqual(documents[2].id)
     documentListViewService.activateSavedView(null)
   })
+
+  it.each([404, 503])(
+    'keeps the current document and cursor on page error %i',
+    (status) => {
+      const list = documentListViewService
+      const url = `${environment.apiBaseUrl}documents/`
+      list.reload()
+      httpTestingController
+        .expectOne((r) => r.url === url)
+        .flush({
+          results: documents.slice(0, 2),
+          has_next: true,
+          next_cursor: 'next',
+        })
+      httpTestingController.expectOne(`${url}total/`).flush(6)
+      const next = jest.fn()
+      const complete = jest.fn()
+      list.getNext(documents[1].id).subscribe({ next, complete })
+      httpTestingController
+        .expectOne((r) => r.params.get('cursor') === 'next')
+        .flush(null, { status, statusText: 'Unavailable' })
+      expect(complete).toHaveBeenCalledTimes(1)
+      expect(next).not.toHaveBeenCalled()
+      expect(list.currentPage).toBe(1)
+      expect(list.documents).toEqual(documents.slice(0, 2))
+      list.getNext(documents[1].id).subscribe(next)
+      httpTestingController
+        .expectOne((r) => r.params.get('cursor') === 'next')
+        .flush({ results: documents.slice(2, 4), has_previous: true })
+      expect(next).toHaveBeenCalledWith(documents[2].id)
+    }
+  )
 
   it('should support navigating next / previous', () => {
     documentListViewService.setFilterRules([])

@@ -142,6 +142,7 @@ export class DocumentListViewService {
   >
   private readonly cancelTotal = new Subject<void>()
   private totalPending = false
+  private onTotal?: () => void
   totalError = false
   private readonly stateVersion = signal(0)
 
@@ -311,6 +312,7 @@ export class DocumentListViewService {
   public cancelPending(): void {
     this.unsubscribeNotifier.next(true)
     this.cancelTotal.next()
+    this.onTotal = undefined
     this.totalPending = false
     if (this.isReloading) this.initialized = false
     this.isReloading = false
@@ -425,17 +427,24 @@ export class DocumentListViewService {
     }
   }
 
-  reload(onFinish?, updateQueryParams: boolean = true) {
+  reload(onFinish?: () => void, updateQueryParams: boolean = true) {
     this.clearFilterCounts()
     this.cancelTotal.next()
+    this.onTotal = onFinish
     this.totalPending = false
     this.totalError = false
     this.activeListViewState.collectionSize = null
     // A new query's total isn't comparable to the previous query's.
-    this.loadPage(null, onFinish, updateQueryParams)
+    this.loadPage(null, updateQueryParams)
   }
 
-  loadTotal(onFinish?: () => void) {
+  private finishTotal() {
+    const callback = this.onTotal
+    this.onTotal = undefined
+    callback?.()
+  }
+
+  loadTotal() {
     if (this.totalPending) return
     const state = this.activeListViewState
     this.totalError = false
@@ -450,7 +459,7 @@ export class DocumentListViewService {
           state.collectionSize = total
           this.syncSelectedToCurrentPage()
           this.markChanged()
-          onFinish?.()
+          this.finishTotal()
         },
         error: () => {
           this.totalPending = false
@@ -462,12 +471,12 @@ export class DocumentListViewService {
 
   private loadPage(
     previousCount: number | null = this.activeListViewState.collectionSize,
-    onFinish?,
     updateQueryParams = true,
     cursor?: string,
-    onRows?: () => void
+    onRows?: (loaded: boolean) => void
   ) {
     const start = performance.now()
+    let received = false
     this.navigation = undefined
     this.unsubscribeNotifier.next(true)
     this.isReloading = true
@@ -486,6 +495,7 @@ export class DocumentListViewService {
       .pipe(takeUntil(this.unsubscribeNotifier))
       .subscribe({
         next: (result: Results<Document> | BrowsePage<Document>) => {
+          received = true
           this.initialized = true
           this.isReloading = false
           if ('count' in result) {
@@ -528,22 +538,29 @@ export class DocumentListViewService {
             })
           }
 
-          onRows?.()
+          onRows?.(true)
           if (activeListViewState.collectionSize == null) {
-            this.loadTotal(onFinish)
+            this.loadTotal()
           } else {
-            onFinish?.()
+            this.finishTotal()
           }
           this.rangeSelectionAnchorIndex = this.lastRangeSelectionToIndex = null
           this.markChanged()
         },
+        complete: () => {
+          if (!received) onRows?.(false)
+        },
         error: (error) => {
           this.isReloading = false
+          if (onRows) {
+            onRows(false)
+            return
+          }
           if (activeListViewState.currentPage != 1 && error.status == 404) {
             // this happens when applying a filter: the current page might not be available anymore due to the reduced result set.
             activeListViewState.currentPage = 1
             this.markChanged()
-            this.reload(onFinish, updateQueryParams)
+            this.reload(this.onTotal, updateQueryParams)
           } else if (
             activeListViewState.sortField.indexOf('custom_field') === 0 &&
             !this.settings
@@ -659,8 +676,11 @@ export class DocumentListViewService {
     return this.navigation?.has_previous ?? this.currentPage > 1
   }
 
-  private movePage(page: number, onRows?: () => void) {
+  private movePage(page: number, onRows?: (loaded: boolean) => void) {
     if (this.activeListViewState.currentPage == page) return
+    const state = this.activeListViewState
+    const navigation = this.navigation
+    const previousPage = state.currentPage
     const delta = page - this.currentPage
     const cursor =
       delta === 1
@@ -670,8 +690,27 @@ export class DocumentListViewService {
           : undefined
     this.activeListViewState.currentPage = page
     this.markChanged()
-    this.loadPage(this.collectionSize, undefined, !onRows, cursor, onRows)
-    this.saveDocumentListView()
+    this.loadPage(
+      this.collectionSize,
+      !onRows,
+      cursor,
+      onRows
+        ? (loaded) => {
+            if (
+              !loaded &&
+              state === this.activeListViewState &&
+              state.currentPage === page
+            ) {
+              state.currentPage = previousPage
+              this.navigation = navigation
+              this.markChanged()
+            }
+            if (loaded) this.saveDocumentListView()
+            onRows(loaded)
+          }
+        : undefined
+    )
+    if (!onRows) this.saveDocumentListView()
   }
 
   get documents(): Document[] {
@@ -829,8 +868,9 @@ export class DocumentListViewService {
           nextDocId.next(this.documents[index + 1].id)
           nextDocId.complete()
         } else if (index != -1 && this.hasNextPage) {
-          this.movePage(this.currentPage + 1, () => {
-            nextDocId.next(this.documents[0].id)
+          this.movePage(this.currentPage + 1, (loaded) => {
+            if (loaded && this.documents.length)
+              nextDocId.next(this.documents[0].id)
             nextDocId.complete()
           })
         } else {
@@ -851,8 +891,10 @@ export class DocumentListViewService {
           prevDocId.next(this.documents[index - 1].id)
           prevDocId.complete()
         } else if (index === 0 && this.hasPreviousPage) {
-          this.movePage(this.currentPage - 1, () => {
-            prevDocId.next(this.documents[this.documents.length - 1].id)
+          this.movePage(this.currentPage - 1, (loaded) => {
+            if (loaded && this.documents.length) {
+              prevDocId.next(this.documents[this.documents.length - 1].id)
+            }
             prevDocId.complete()
           })
         } else {

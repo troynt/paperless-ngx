@@ -14,6 +14,15 @@ from documents.models import Document
 CURSOR_SALT = "documents.browse"
 
 
+def stable_document_order(queryset):
+    """Dashboard widgets can supply page one for cursor-based detail navigation."""
+    ordering = queryset.query.order_by
+    if any(key.removeprefix("-") == "id" for key in ordering):
+        return queryset
+    # Custom fields start with -has_field regardless of the requested direction.
+    return queryset.order_by(*ordering, "-id" if ordering[-1].startswith("-") else "id")
+
+
 def document_page(queryset, params, size):
     page = IntegerField(min_value=1, max_value=2**31 - 1).run_validation(
         params.get("page", 1),
@@ -25,10 +34,8 @@ def document_page(queryset, params, size):
     # Preserve existing ordering (including missing values and custom-field
     # precedence) for complex sorts. Only seek on non-null scalar keys.
     seek = field in {"created", "modified", "added", "title", "id"} and (
-        len(ordering) == 1 or ordering == ("-created", "-id")
+        ordering == (sort,) or ordering == (sort, "-id" if descending else "id")
     )
-    if not any(key.removeprefix("-") == "id" for key in ordering):
-        queryset = queryset.order_by(*ordering, "-id" if descending else "id")
 
     def cursor(row, backwards):
         value = Document._meta.get_field(field).value_to_string(row)

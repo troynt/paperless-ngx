@@ -32,6 +32,7 @@ import { BehaviorSubject, merge, Observable, of, Subject, timer } from 'rxjs'
 import {
   catchError,
   debounceTime,
+  defaultIfEmpty,
   distinctUntilChanged,
   filter,
   finalize,
@@ -1447,6 +1448,7 @@ export class DocumentDetailComponent
         switchMap((updateResult) => {
           this.savedViewService.maybeRefreshDocumentCounts()
           return this.documentListViewService.getNext(this.documentId()).pipe(
+            defaultIfEmpty(null),
             map((nextDocId) => ({ nextDocId, updateResult })),
             takeUntil(this.unsubscribeNotifier)
           )
@@ -1454,17 +1456,17 @@ export class DocumentDetailComponent
       )
       .pipe(
         switchMap(({ nextDocId, updateResult }) => {
-          if (nextDocId && updateResult) {
-            this.openDocumentService.setDirty(this.document(), false)
-            return this.openDocumentService
-              .closeDocument(this.document())
-              .pipe(
-                map(
-                  (closeResult) => ({ updateResult, nextDocId, closeResult }),
-                  takeUntil(this.unsubscribeNotifier)
-                )
-              )
+          this.openDocumentService.setDirty(this.document(), false)
+          if (!nextDocId) {
+            this.toastService.showInfo(
+              $localize`Document saved. Could not open the next document.`
+            )
+            return of({ updateResult, nextDocId, closeResult: false })
           }
+          return this.openDocumentService.closeDocument(this.document()).pipe(
+            map((closeResult) => ({ updateResult, nextDocId, closeResult })),
+            takeUntil(this.unsubscribeNotifier)
+          )
         })
       )
       .pipe(first())
@@ -1820,7 +1822,14 @@ export class DocumentDetailComponent
   nextDoc() {
     this.documentListViewService
       .getNext(this.document().id)
+      .pipe(defaultIfEmpty(null), takeUntil(this.unsubscribeNotifier))
       .subscribe((nextDocId: number) => {
+        if (nextDocId == null) {
+          this.toastService.showInfo(
+            $localize`Could not open the next document.`
+          )
+          return
+        }
         this.router.navigate(['documents', nextDocId])
       })
   }
@@ -1828,7 +1837,14 @@ export class DocumentDetailComponent
   previousDoc() {
     this.documentListViewService
       .getPrevious(this.document().id)
+      .pipe(defaultIfEmpty(null), takeUntil(this.unsubscribeNotifier))
       .subscribe((prevDocId: number) => {
+        if (prevDocId == null) {
+          this.toastService.showInfo(
+            $localize`Could not open the previous document.`
+          )
+          return
+        }
         this.router.navigate(['documents', prevDocId])
       })
   }

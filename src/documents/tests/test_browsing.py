@@ -11,6 +11,17 @@ from paperless_testing.permissions import grant_object
 URL = "/api/documents/"
 
 
+@pytest.mark.parametrize("ordering", ["-created", "title", "-page_count"])
+def test_dashboard_and_browse_share_page_boundaries(admin_client, ordering):
+    docs = DocumentFactory.create_batch(4, title="Same", page_count=1)
+    params = {"ordering": ordering, "page_size": 2}
+    widget = admin_client.get(URL, {**params, "truncate_content": "true"}).json()
+    following = admin_client.get(URL, {**params, "browse": "true", "page": 2}).json()
+    assert [row["id"] for row in widget["results"] + following["results"]] == [
+        doc.pk for doc in (reversed(docs) if ordering.startswith("-") else docs)
+    ]
+
+
 @pytest.mark.parametrize("ordering", ["created", "-created", "-added", "title", "-id"])
 def test_cursor_round_trip(admin_client, ordering):
     docs = DocumentFactory.create_batch(5, title="Same")

@@ -127,9 +127,8 @@ def test_document_browsing(admin_client, admin_user, regular_user, settings):
             {"ordering": "-created", "truncate_content": "true"},
         )
         first = measure(f"{role} first", browse)
-        # The original query doesn't break ties between equal dates.
-        assert [r["created"] for r in first["results"]] == [
-            r["created"] for r in baseline["results"]
+        assert [r["id"] for r in first["results"]] == [
+            r["id"] for r in baseline["results"]
         ]
         total = measure(f"{role} total", {}, "/api/documents/total/")
         assert total == baseline["count"]

@@ -112,6 +112,7 @@ from rest_framework.viewsets import ViewSet
 from documents import bulk_edit
 from documents import workflow_batches
 from documents.browsing import document_page
+from documents.browsing import stable_document_order
 from documents.bulk_download import ArchiveOnlyStrategy
 from documents.bulk_download import OriginalAndArchiveStrategy
 from documents.bulk_download import OriginalsOnlyStrategy
@@ -2776,6 +2777,12 @@ class UnifiedSearchViewSet(DocumentViewSet):
 
     def _is_search_request(self):
         return bool(self._get_active_search_params())
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        if self.action == "list" and not self._is_search_request():
+            return stable_document_order(queryset)
+        return queryset
 
     @extend_schema(responses={200: OpenApiTypes.INT})
     @action(detail=False, methods=["get"], pagination_class=None)

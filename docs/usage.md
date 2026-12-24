@@ -113,6 +113,9 @@ You can view the document, edit its metadata, assign tags, correspondents,
 document types, and custom fields. You can also view the document history,
 download the document or share it via a share link.
 
+If **Save & next** saves your changes but cannot load the next document,
+the current document stays open. You can retry navigation without saving again.
+
 ### Document File Versions
 
 Think of versions as **file history** for a document.
