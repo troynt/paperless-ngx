@@ -5338,21 +5338,7 @@ class ShareLinkBundleViewSet(PassUserMixin, ModelViewSet[ShareLinkBundle]):
             owner=request.user,
             documents=ordered_documents,
         )
-        bundle.remove_file()
-        bundle.status = ShareLinkBundle.Status.PENDING
-        bundle.last_error = None
-        bundle.size_bytes = None
-        bundle.built_at = None
-        bundle.file_path = ""
-        bundle.save(
-            update_fields=[
-                "status",
-                "last_error",
-                "size_bytes",
-                "built_at",
-                "file_path",
-            ],
-        )
+        bundle.queue_build()
         build_share_link_bundle.apply_async(
             kwargs={"bundle_id": bundle.pk},
             headers={"trigger_source": PaperlessTask.TriggerSource.MANUAL},
@@ -5380,21 +5366,7 @@ class ShareLinkBundleViewSet(PassUserMixin, ModelViewSet[ShareLinkBundle]):
                 {"detail": _("Bundle is already being processed.")},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        bundle.remove_file()
-        bundle.status = ShareLinkBundle.Status.PENDING
-        bundle.last_error = None
-        bundle.size_bytes = None
-        bundle.built_at = None
-        bundle.file_path = ""
-        bundle.save(
-            update_fields=[
-                "status",
-                "last_error",
-                "size_bytes",
-                "built_at",
-                "file_path",
-            ],
-        )
+        bundle.queue_build()
         build_share_link_bundle.apply_async(
             kwargs={"bundle_id": bundle.pk},
             headers={"trigger_source": PaperlessTask.TriggerSource.MANUAL},

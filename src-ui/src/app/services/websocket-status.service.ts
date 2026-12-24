@@ -1,5 +1,5 @@
-import { Injectable, inject, signal } from '@angular/core'
-import { Subject } from 'rxjs'
+import { inject, Injectable, signal } from '@angular/core'
+import { filter, merge, of, Subject, take } from 'rxjs'
 import { environment } from 'src/environments/environment'
 import {
   BulkOperationProgress,
@@ -29,6 +29,32 @@ export enum FileStatusPhase {
   FAILED = 4,
 }
 
+// The server can first be observed at any phase, including completion.
+// STARTED is also the server's acknowledgement after a local upload.
+const FILE_TRANSITIONS: Record<FileStatusPhase, readonly FileStatusPhase[]> = {
+  [FileStatusPhase.STARTED]: [
+    FileStatusPhase.STARTED,
+    FileStatusPhase.UPLOADING,
+    FileStatusPhase.WORKING,
+    FileStatusPhase.SUCCESS,
+    FileStatusPhase.FAILED,
+  ],
+  [FileStatusPhase.UPLOADING]: [
+    FileStatusPhase.UPLOADING,
+    FileStatusPhase.STARTED,
+    FileStatusPhase.WORKING,
+    FileStatusPhase.SUCCESS,
+    FileStatusPhase.FAILED,
+  ],
+  [FileStatusPhase.WORKING]: [
+    FileStatusPhase.WORKING,
+    FileStatusPhase.SUCCESS,
+    FileStatusPhase.FAILED,
+  ],
+  [FileStatusPhase.SUCCESS]: [],
+  [FileStatusPhase.FAILED]: [],
+}
+
 export const FILE_STATUS_MESSAGES = {
   document_already_exists: $localize`Document already exists.`,
   document_already_exists_in_trash: $localize`Document already exists. Note: existing document is in the trash.`,
@@ -53,11 +79,19 @@ export class FileStatus {
 
   taskId: string
 
-  phase: FileStatusPhase = FileStatusPhase.STARTED
+  private currentPhase = FileStatusPhase.STARTED
 
-  currentPhaseProgress: number
+  get phase(): FileStatusPhase {
+    return this.currentPhase
+  }
 
-  currentPhaseMaxProgress: number
+  get finished(): boolean {
+    return FILE_TRANSITIONS[this.phase].length === 0
+  }
+
+  currentPhaseProgress = 0
+
+  currentPhaseMaxProgress = 0
 
   message: string
 
@@ -66,15 +100,17 @@ export class FileStatus {
   ownerId: number
 
   getProgress(): number {
+    const fraction =
+      this.currentPhaseMaxProgress > 0
+        ? this.currentPhaseProgress / this.currentPhaseMaxProgress
+        : 0
     switch (this.phase) {
       case FileStatusPhase.STARTED:
         return 0.0
       case FileStatusPhase.UPLOADING:
-        return (this.currentPhaseProgress / this.currentPhaseMaxProgress) * 0.2
+        return fraction * 0.2
       case FileStatusPhase.WORKING:
-        return (
-          (this.currentPhaseProgress / this.currentPhaseMaxProgress) * 0.8 + 0.2
-        )
+        return fraction * 0.8 + 0.2
       case FileStatusPhase.SUCCESS:
       case FileStatusPhase.FAILED:
         return 1.0
@@ -85,16 +121,16 @@ export class FileStatus {
     status: FileStatusPhase,
     currentProgress?: number,
     maxProgress?: number
-  ) {
-    if (status >= this.phase) {
-      this.phase = status
-      if (currentProgress != null) {
-        this.currentPhaseProgress = currentProgress
-      }
-      if (maxProgress != null) {
-        this.currentPhaseMaxProgress = maxProgress
-      }
+  ): boolean {
+    if (!FILE_TRANSITIONS[this.phase].includes(status)) return false
+    if (this.phase !== status) {
+      this.currentPhaseProgress = 0
+      this.currentPhaseMaxProgress = 0
     }
+    this.currentPhase = status
+    this.currentPhaseProgress = currentProgress ?? this.currentPhaseProgress
+    this.currentPhaseMaxProgress = maxProgress ?? this.currentPhaseMaxProgress
+    return true
   }
 }
 
@@ -114,6 +150,7 @@ export class WebsocketStatusService {
   private statusWebSocket: WebSocket
 
   private readonly consumerStatus = signal<FileStatus[]>([])
+  private readonly dismissedResults = new Map<string, FileStatus>()
 
   private readonly documentDetectedSubject = new Subject<FileStatus>()
   private readonly documentConsumptionFinishedSubject =
@@ -137,21 +174,37 @@ export class WebsocketStatusService {
 
   private readonly connectionStatusSubject = new Subject<boolean>()
 
-  private get(taskId: string, filename?: string) {
-    let status =
-      this.consumerStatus().find((e) => e.taskId == taskId) ||
-      this.consumerStatus().find(
-        (e) => e.filename == filename && e.taskId == null
-      )
-    let created = false
-    if (!status) {
-      status = new FileStatus()
-      this.consumerStatus.update((statuses) => [...statuses, status])
-      created = true
+  private findTask(taskId: string) {
+    if (taskId == null) return undefined
+    return (
+      this.dismissedResults.get(taskId) ??
+      this.consumerStatus().find((status) => status.taskId === taskId)
+    )
+  }
+
+  private findPendingUpload(filename: string) {
+    const pending = this.consumerStatus().filter(
+      (status) =>
+        status.filename === filename &&
+        status.taskId == null &&
+        !status.finished
+    )
+    // Only the HTTP response can disambiguate simultaneous same-name uploads.
+    return pending.length === 1 ? pending[0] : undefined
+  }
+
+  uploadAccepted(upload: FileStatus, taskId: string) {
+    const worker = this.findTask(taskId)
+    if (worker) {
+      if (worker !== upload && upload.taskId == null) this.dismiss(upload)
+      return
     }
+    // A filename match may have attached another worker's task to this row.
+    const status =
+      upload.taskId == null ? upload : this.newFileUpload(upload.filename)
     status.taskId = taskId
-    status.filename = filename
-    return { status: status, created: created }
+    status.message = $localize`Upload complete, waiting...`
+    this.statusChanged()
   }
 
   newFileUpload(filename: string): FileStatus {
@@ -174,16 +227,11 @@ export class WebsocketStatusService {
   }
 
   getConsumerStatusNotCompleted() {
-    return this.consumerStatus().filter(
-      (s) => s.phase < FileStatusPhase.SUCCESS
-    )
+    return this.consumerStatus().filter((s) => !s.finished)
   }
 
   getConsumerStatusCompleted() {
-    return this.consumerStatus().filter(
-      (s) =>
-        s.phase == FileStatusPhase.FAILED || s.phase == FileStatusPhase.SUCCESS
-    )
+    return this.consumerStatus().filter((s) => s.finished)
   }
 
   connect() {
@@ -275,15 +323,22 @@ export class WebsocketStatusService {
       return
     }
 
-    let statusMessageGet = this.get(messageData.task_id, messageData.filename)
-    let status = statusMessageGet.status
-    let created = statusMessageGet.created
-
-    status.updateProgress(
-      FileStatusPhase.WORKING,
-      messageData.current_progress,
-      messageData.max_progress
+    const existing =
+      this.findTask(messageData.task_id) ??
+      this.findPendingUpload(messageData.filename)
+    const status = existing ?? new FileStatus()
+    const phase = FileStatusPhase[messageData.status]
+    if (
+      !status.updateProgress(
+        typeof phase === 'number' ? phase : FileStatusPhase.WORKING,
+        messageData.current_progress,
+        messageData.max_progress
+      )
     )
+      return
+
+    status.taskId = messageData.task_id
+    status.filename = messageData.filename ?? status.filename
     if (messageData.message && messageData.message in FILE_STATUS_MESSAGES) {
       status.message = FILE_STATUS_MESSAGES[messageData.message]
     } else if (messageData.message) {
@@ -291,14 +346,12 @@ export class WebsocketStatusService {
     }
     status.documentId = messageData.document_id
 
-    if (messageData.status in FileStatusPhase) {
-      status.phase = FileStatusPhase[messageData.status]
-    }
-    this.statusChanged()
+    if (existing) this.statusChanged()
+    else this.consumerStatus.update((statuses) => [...statuses, status])
 
     switch (status.phase) {
       case FileStatusPhase.STARTED:
-        if (created) this.documentDetectedSubject.next(status)
+        if (!existing) this.documentDetectedSubject.next(status)
         break
 
       case FileStatusPhase.SUCCESS:
@@ -324,8 +377,8 @@ export class WebsocketStatusService {
   }
 
   fail(status: FileStatus, message: string) {
+    if (!status.updateProgress(FileStatusPhase.FAILED)) return
     status.message = message
-    status.phase = FileStatusPhase.FAILED
     this.statusChanged()
     this.documentConsumptionFailedSubject.next(status)
   }
@@ -338,30 +391,36 @@ export class WebsocketStatusService {
   }
 
   dismiss(status: FileStatus) {
-    let index
-    if (status.taskId != null) {
-      index = this.consumerStatus().findIndex((s) => s.taskId == status.taskId)
-    } else {
-      index = this.consumerStatus().findIndex(
-        (s) => s.filename == status.filename
-      )
-    }
-
-    if (index > -1) {
-      this.consumerStatus.update((statuses) =>
-        statuses.filter((_, statusIndex) => statusIndex !== index)
-      )
-    }
+    this.rememberResult(status)
+    this.consumerStatus.update((statuses) =>
+      statuses.filter((s) => s !== status)
+    )
   }
 
   dismissCompleted() {
-    this.consumerStatus.update((statuses) =>
-      statuses.filter(
-        (status) =>
-          ![FileStatusPhase.SUCCESS, FileStatusPhase.FAILED].includes(
-            status.phase
-          )
-      )
+    this.getConsumerStatusCompleted().forEach((s) => this.rememberResult(s))
+    this.consumerStatus.set(this.getConsumerStatusNotCompleted())
+  }
+
+  private rememberResult(status: FileStatus) {
+    if (!status.finished || status.taskId == null) return
+    // Like task notifications, retain recent outcomes across tray dismissal.
+    this.dismissedResults.set(status.taskId, status)
+    if (this.dismissedResults.size > 100) {
+      this.dismissedResults.delete(this.dismissedResults.keys().next().value)
+    }
+  }
+
+  consumptionResult(taskId: string) {
+    // The worker may have finished before the upload returned its task ID.
+    const status = this.findTask(taskId)
+    if (status?.finished) return of(status)
+    return merge(
+      this.onDocumentConsumptionFinished(),
+      this.onDocumentConsumptionFailed()
+    ).pipe(
+      filter((status) => status.taskId === taskId),
+      take(1)
     )
   }
 

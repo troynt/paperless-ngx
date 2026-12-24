@@ -204,7 +204,7 @@
         }
       </div>
       <div class="flex-grow-1 overflow-hidden">
-        <div class="h-100 overflow-auto border" [attr.aria-busy]="previewDocId && !pageLoaded()">
+        <div class="h-100 overflow-auto border" [attr.aria-busy]="previewDocId && !pageLoaded() && !pageFailed()">
           @if (pageFailed()) {
             <div class="py-5 px-3 text-center" role="alert">
               <pngx-bs-icon name="exclamation-triangle" width="32" height="32" class="text-warning"></pngx-bs-icon>

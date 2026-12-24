@@ -1435,6 +1435,55 @@ class ShareLinkBundle(models.Model):
     def __str__(self):
         return _("Share link bundle %(slug)s") % {"slug": self.slug}
 
+    def queue_build(self) -> None:
+        self._reset_build(self.Status.PENDING)
+
+    def start_build(self) -> None:
+        self._reset_build(self.Status.PROCESSING)
+
+    def _reset_build(self, status: Status) -> None:
+        self.remove_file()
+        self.status = status
+        self.last_error = None
+        self.size_bytes = None
+        self.built_at = None
+        self.file_path = ""
+        self.save(
+            update_fields=[
+                "status",
+                "last_error",
+                "size_bytes",
+                "built_at",
+                "file_path",
+            ],
+        )
+
+    def finish_build(self, path: Path) -> None:
+        self.size_bytes = path.stat().st_size
+        self.file_path = path.name
+        self.status = self.Status.READY
+        self.built_at = timezone.now()
+        self.last_error = None
+        self.save(
+            update_fields=[
+                "status",
+                "last_error",
+                "size_bytes",
+                "built_at",
+                "file_path",
+            ],
+        )
+
+    def fail_build(self, exc: Exception) -> None:
+        self.status = self.Status.FAILED
+        self.last_error = {
+            "bundle_id": self.pk,
+            "exception_type": exc.__class__.__name__,
+            "message": str(exc),
+            "timestamp": timezone.now().isoformat(),
+        }
+        self.save(update_fields=["status", "last_error"])
+
     @property
     def absolute_file_path(self) -> Path | None:
         if not self.file_path:

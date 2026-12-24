@@ -1,6 +1,6 @@
 import { HttpEventType } from '@angular/common/http'
 import { Injectable, inject } from '@angular/core'
-import { Subject, Subscription } from 'rxjs'
+import { Subject } from 'rxjs'
 import { DocumentService } from './rest/document.service'
 import {
   FileStatusPhase,
@@ -13,8 +13,6 @@ import {
 export class UploadDocumentsService {
   private documentService = inject(DocumentService)
   private websocketStatusService = inject(WebsocketStatusService)
-
-  private uploadSubscriptions: Array<Subscription> = []
 
   private readonly uploadsStartedSubject = new Subject<File[]>()
 
@@ -40,41 +38,40 @@ export class UploadDocumentsService {
     status.message = $localize`Connecting...`
     this.websocketStatusService.statusChanged()
 
-    this.uploadSubscriptions[file.name] = this.documentService
-      .uploadDocument(formData)
-      .subscribe({
-        next: (event) => {
-          if (event.type == HttpEventType.UploadProgress) {
-            status.updateProgress(
-              FileStatusPhase.UPLOADING,
-              event.loaded,
-              event.total
+    this.documentService.uploadDocument(formData).subscribe({
+      next: (event) => {
+        if (event.type == HttpEventType.UploadProgress) {
+          if (status.taskId != null || status.finished) return
+          status.updateProgress(
+            FileStatusPhase.UPLOADING,
+            event.loaded,
+            event.total
+          )
+          status.message = $localize`Uploading...`
+          this.websocketStatusService.statusChanged()
+        } else if (event.type == HttpEventType.Response) {
+          this.websocketStatusService.uploadAccepted(
+            status,
+            event.body['task_id'] ?? event.body.toString()
+          )
+        }
+      },
+      error: (error) => {
+        if (status.taskId != null) return
+        switch (error.status) {
+          case 400: {
+            this.websocketStatusService.fail(status, error.error.document)
+            break
+          }
+          default: {
+            this.websocketStatusService.fail(
+              status,
+              $localize`HTTP error: ${error.status} ${error.statusText}`
             )
-            status.message = $localize`Uploading...`
-            this.websocketStatusService.statusChanged()
-          } else if (event.type == HttpEventType.Response) {
-            status.taskId = event.body['task_id'] ?? event.body.toString()
-            status.message = $localize`Upload complete, waiting...`
-            this.websocketStatusService.statusChanged()
-            this.uploadSubscriptions[file.name]?.complete()
+            break
           }
-        },
-        error: (error) => {
-          switch (error.status) {
-            case 400: {
-              this.websocketStatusService.fail(status, error.error.document)
-              break
-            }
-            default: {
-              this.websocketStatusService.fail(
-                status,
-                $localize`HTTP error: ${error.status} ${error.statusText}`
-              )
-              break
-            }
-          }
-          this.uploadSubscriptions[file.name]?.complete()
-        },
-      })
+        }
+      },
+    })
   }
 }

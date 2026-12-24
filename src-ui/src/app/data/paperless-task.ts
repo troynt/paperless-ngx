@@ -55,6 +55,22 @@ export interface WorkflowProgress {
 
 export type WorkflowAction = 'pause' | 'resume' | 'cancel' | 'retry'
 
+// Mirror documents.workflow_batches.CONTROLS; the server checks ownership and
+// revalidates the command against the locked task before applying it.
+export const WORKFLOW_ACTIONS: Record<
+  WorkflowProgress['state'],
+  readonly WorkflowAction[]
+> = {
+  queued: ['pause', 'cancel'],
+  running: ['pause', 'cancel'],
+  paused: ['resume', 'cancel'],
+  interrupted: ['resume', 'cancel'],
+  failed: ['resume', 'cancel'],
+  completed_with_errors: ['retry'],
+  completed: [],
+  cancelled: [],
+}
+
 export interface WorkflowFailure {
   document_id: number
   message: string

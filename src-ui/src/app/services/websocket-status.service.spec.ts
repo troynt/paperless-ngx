@@ -114,6 +114,58 @@ describe('ConsumerStatusService', () => {
     websocketStatusService.disconnect()
   })
 
+  it.each(['SUCCESS', 'FAILED'])(
+    'settles %s once despite late events',
+    (outcome) => {
+      const finished = jest.fn()
+      const failed = jest.fn()
+      websocketStatusService.onDocumentConsumptionFinished().subscribe(finished)
+      websocketStatusService.onDocumentConsumptionFailed().subscribe(failed)
+      const event = {
+        task_id: 'first',
+        filename: 'one.pdf',
+        document_id: 42,
+        status: outcome,
+        message: 'original',
+      }
+      websocketStatusService.handleProgressUpdate(event)
+      for (const status of ['STARTED', 'WORKING', 'SUCCESS', 'FAILED']) {
+        websocketStatusService.handleProgressUpdate({
+          ...event,
+          status,
+          filename: 'stale.pdf',
+          document_id: 13,
+          message: 'late',
+        })
+      }
+      expect(websocketStatusService.getConsumerStatusCompleted()).toMatchObject(
+        [{ filename: 'one.pdf', documentId: 42, message: 'original' }]
+      )
+      expect(finished).toHaveBeenCalledTimes(outcome === 'SUCCESS' ? 1 : 0)
+      expect(failed).toHaveBeenCalledTimes(outcome === 'FAILED' ? 1 : 0)
+    }
+  )
+
+  it.each(['single', 'all'])(
+    'retains the outcome after dismissing %s and ignores duplicate delivery',
+    (mode) => {
+      const event = { task_id: 'fast', document_id: 42, status: 'SUCCESS' }
+      const finished = jest.fn()
+      websocketStatusService.onDocumentConsumptionFinished().subscribe(finished)
+      websocketStatusService.handleProgressUpdate(event)
+      const [status] = websocketStatusService.getConsumerStatusCompleted()
+      if (mode === 'single') websocketStatusService.dismiss(status)
+      else websocketStatusService.dismissCompleted()
+
+      const result = jest.fn()
+      websocketStatusService.consumptionResult('fast').subscribe(result)
+      expect(result).toHaveBeenCalledWith(status)
+      websocketStatusService.handleProgressUpdate(event)
+      expect(finished).toHaveBeenCalledTimes(1)
+      expect(websocketStatusService.getConsumerStatus()).toHaveLength(0)
+    }
+  )
+
   it('should update status on websocket failed progress', () => {
     const task_id = '1234'
     const status = websocketStatusService.newFileUpload('file.pdf')

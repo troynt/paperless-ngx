@@ -71,7 +71,7 @@ describe('UploadStatusTrayComponent', () => {
   it('should render statuses and support collapsing', () => {
     const status = new FileStatus()
     status.filename = 'invoice.pdf'
-    status.phase = FileStatusPhase.WORKING
+    status.updateProgress(FileStatusPhase.WORKING)
     jest
       .spyOn(websocketStatusService, 'getConsumerStatus')
       .mockReturnValue([status])
@@ -137,15 +137,15 @@ describe('UploadStatusTrayComponent', () => {
 
   it('should change color by status phase', () => {
     const processingStatus = new FileStatus()
-    processingStatus.phase = FileStatusPhase.WORKING
+    processingStatus.updateProgress(FileStatusPhase.UPLOADING)
     expect(component.getStatusColor(processingStatus)).toEqual('primary')
-    processingStatus.phase = FileStatusPhase.UPLOADING
+    processingStatus.updateProgress(FileStatusPhase.WORKING)
     expect(component.getStatusColor(processingStatus)).toEqual('primary')
     const failedStatus = new FileStatus()
-    failedStatus.phase = FileStatusPhase.FAILED
+    failedStatus.updateProgress(FileStatusPhase.FAILED)
     expect(component.getStatusColor(failedStatus)).toEqual('danger')
     const successStatus = new FileStatus()
-    successStatus.phase = FileStatusPhase.SUCCESS
+    successStatus.updateProgress(FileStatusPhase.SUCCESS)
     expect(component.getStatusColor(successStatus)).toEqual('success')
   })
 

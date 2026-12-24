@@ -127,6 +127,18 @@ describe('PreviewPopupComponent', () => {
     httpSpy.mockReturnValueOnce(of('Preview text'))
     component.init()
     expect(component.previewText()).toEqual('Preview text')
+    expect(component.error()).toBe(false)
+    component.document = { ...doc }
+    expect(component.previewText()).toBeNull()
+  })
+
+  it('clears the previous lock or failure when the document changes', () => {
+    component.onError({ name: 'PasswordException' })
+    component.onError(new Error())
+    expect(component.requiresPassword()).toBe(false)
+    expect(component.error()).toBe(true)
+    component.document = { ...doc, id: 11 }
+    expect(component.error()).toBe(false)
   })
 
   it('should show preview on mouseover after delay to preload content', () => {

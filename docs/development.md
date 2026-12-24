@@ -20,6 +20,61 @@ The repository is organized as follows:
 See the fork's [contributing guidelines](https://github.com/troynt/paperless-ngx/blob/main/CONTRIBUTING.md)
 and [code of conduct](https://github.com/troynt/paperless-ngx/blob/main/CODE_OF_CONDUCT.md).
 
+## State machines
+
+Start with the owner of the transition, not the component displaying it.
+Keep mutually exclusive phases in one value. Keep independent operations
+separate: a page can be ready while the query's total is still loading.
+Use the existing wire values for persisted states and websocket messages.
+
+### Task and document lifecycles
+
+| Owner (under `src/`)                             | Events and transitions                                                                                                                                                                                                                 |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `documents/signals/handlers.py`, `PaperlessTask` | Publish creates pending; prerun starts. Postrun records success or revocation, but duplicate consumption is a failure. Retry is not completion. The failure signal owns exception details. Acknowledgement is separate from execution. |
+| `documents/workflow_batches.py`                  | `WorkflowState` maps to task status via `TASK_STATUS`. `CONTROLS` gates owner commands under the parent lock. The UI mirrors these in `WORKFLOW_ACTIONS` in `data/paperless-task.ts`.                                                  |
+| `WorkflowBatch`, `WorkflowBatchAction`           | Scheduled → claimed → document in flight → checkpoint. A batch can wait for child actions after releasing its worker. Recovery reconciles unconfirmed dispatches instead of blindly replaying them.                                    |
+| `ShareLinkBundle` in `documents/models.py`       | Queue or rebuild clears the old file and metadata. Start → processing → ready with a file, or failed with error details. Expiration and permission checks are independent of build status.                                             |
+
+For manual workflows, **failed** stops dispatch but allows resume or cancel.
+**Completed with errors** means dispatch finished and only the failed documents
+can be retried. A paused run can still receive a checkpoint. Interrupted runs
+can be reclaimed automatically. See `test_workflow_batches.py` for these races.
+
+### Interactive lifecycles
+
+| Owner (under `src-ui/src/app/`)                         | Events and transitions                                                                                                                                                                                                                                    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FileStatus`, `WebsocketStatusService`                  | Local upload → server progress → success or failure. A server event may arrive first or skip phases. Match simultaneous same-name uploads by the task ID returned by the POST. `FILE_TRANSITIONS` determines when to accept a message and when to notify. |
+| `DocumentVersionDropdownComponent`                      | Idle → uploading → processing → refresh versions and return to idle, or failed → dismiss. `consumptionResult` checks existing results, including the last 100 dismissed tasks, before waiting for completion. Changing documents cancels the wait.        |
+| `DocumentListViewService`                               | Page and total requests each move from idle to loading and back to idle or failed. A cursor move preserves an outstanding total; a new query cancels it. Search returns its own count.                                                                    |
+| `DocumentDetailComponent`, `PreviewPopupComponent`      | A new source resets the preview. A password prompt and a load failure are distinct outcomes. A successful load clears both.                                                                                                                               |
+| `OcrTemplateEditorComponent`                            | A page is loading, ready or failed. Only a ready image supports drawing. `OverlayInteraction` tracks idle, drawing, moving and resizing separately.                                                                                                       |
+| `EditDialogComponent`, `StoragePathEditDialogComponent` | A pending save blocks a second submission. Failure permits retry. Path testing has its own idle, testing, ready and failed states; only the latest input owns the result.                                                                                 |
+| `ChatComponent`                                         | Idle → waiting (possibly slow) → streaming → draining buffered text → idle. Stop and error flush pending text. Transport completion alone does not mean the response is visible.                                                                          |
+
+### Other state tracked by data or events
+
+These transitions are distributed across callbacks, records or framework
+objects rather than a single application enum:
+
+| Owner                                                                               | Transition to preserve                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `FileStabilityTracker`, `QueuedFile` in `document_consumer.py`                      | File observed → unchanged for the stability delay → queued. Changes restart the wait; recheck the queued snapshot before consumption.                                                                                          |
+| `paperless_mail/mail.py`, `documents/tasks.py`, `documents/consumer.py`             | Mail rule match → queue inputs → run consumption plugins → success, duplicate, stop or failure. Mail actions and document progress are separate outcomes.                                                                      |
+| `documents/bulk_edit.py`, `documents/versioning.py`                                 | Root and versions → resolve the requested source → edit or create a version. Trashing, restoring and permanent deletion have different effects on visibility and files.                                                        |
+| `documents/file_moves.py`, `documents/search/_backend.py`                           | File moves may be deferred until flush. Index writes use a separate locked `WriteBatch`; visible search results are not proof that a file move completed.                                                                      |
+| `OpenDocumentsService`, `DocumentDetailComponent`                                   | Clean → dirty → saving. Apply the server response before clearing dirty state. Defer incoming updates during saves; ignore a matching local echo and prompt on a conflicting edit.                                             |
+| `DocumentListViewService`, `BulkEditorComponent`                                    | Explicit selection and selecting all matching documents with exclusions have different scopes. Selection is not the visible page.                                                                                              |
+| `TaskNotificationService`, `TasksComponent`                                         | Delayed queued notification → result, or result before queue acknowledgement. Match task ID and attempt; a retry can reuse the ID.                                                                                             |
+| `PngxPdfViewerComponent`, `PreviewPopupComponent`                                   | Only the current PDF loading task can publish a document or an error. Loading a PDF, rendering its first page and enabling find are distinct events. Hover preloading and delayed closure are separate from content readiness. |
+| `SettingsComponent`, `ProfileEditDialogComponent`, `MailAccountEditDialogComponent` | Dirty settings and a pending save can coexist. Account confirmation, enrollment, connection testing and saving are separate operations.                                                                                        |
+| `FilterableDropdownComponent`, `ConfirmButtonComponent`, `ToastComponent`           | Draft selection → apply or discard; confirmation → accept or close; toast → pause while hovered or focused → resume or dismiss.                                                                                                |
+
+When changing a transition, exercise the event order in the owner's spec or
+Django test, including cancellation, retry and late delivery where relevant.
+Do not make every independent setting or permission a phase of the same machine.
+
 ## Code formatting with pre-commit hooks
 
 To ensure a consistent style and formatting across the project source,

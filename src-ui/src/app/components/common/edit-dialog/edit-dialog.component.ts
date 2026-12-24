@@ -61,7 +61,11 @@ export abstract class EditDialogComponent<
 
   users: User[]
 
-  networkActive = false
+  private saveState: 'editing' | 'saving' | 'failed' | 'saved' = 'editing'
+
+  get networkActive(): boolean {
+    return this.saveState === 'saving' || this.saveState === 'saved'
+  }
 
   closeEnabled = false
 
@@ -161,6 +165,7 @@ export abstract class EditDialogComponent<
   }
 
   save() {
+    if (this.networkActive) return
     this.error = null
     const formValues = this.getFormValues()
     const permissionsObject: PermissionsFormObject =
@@ -185,15 +190,16 @@ export abstract class EditDialogComponent<
       default:
         break
     }
-    this.networkActive = true
+    this.saveState = 'saving'
     serverResponse.subscribe({
       next: (result) => {
+        this.saveState = 'saved'
         this.activeModal.close()
         this.succeeded.emit(result)
       },
       error: (error) => {
         this.error = error.error
-        this.networkActive = false
+        this.saveState = 'failed'
         this.failed.next(error)
         this.changeDetector.markForCheck()
       },

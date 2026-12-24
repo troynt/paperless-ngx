@@ -36,16 +36,13 @@ describe('DocumentVersionDropdownComponent', () => {
   let toastService: jest.Mocked<
     Pick<ToastService, 'show' | 'showError' | 'showInfo' | 'showSuccess'>
   >
-  let finished$: Subject<{ taskId: string }>
-  let failed$: Subject<{ taskId: string; message?: string }>
+  let websocket: WebsocketStatusService
   let modalService: jest.Mocked<Pick<NgbModal, 'open'>>
   let permissionsService: jest.Mocked<
     Pick<PermissionsService, 'currentUserCan'>
   >
 
   beforeEach(async () => {
-    finished$ = new Subject<{ taskId: string }>()
-    failed$ = new Subject<{ taskId: string; message?: string }>()
     documentService = {
       deleteVersion: jest.fn(),
       getVersions: jest.fn(),
@@ -75,6 +72,7 @@ describe('DocumentVersionDropdownComponent', () => {
         {
           provide: SettingsService,
           useValue: {
+            currentUser: signal(null),
             get: () => null,
           },
         },
@@ -94,16 +92,11 @@ describe('DocumentVersionDropdownComponent', () => {
           provide: Router,
           useValue: { navigate: jest.fn() },
         },
-        {
-          provide: WebsocketStatusService,
-          useValue: {
-            onDocumentConsumptionFinished: () => finished$,
-            onDocumentConsumptionFailed: () => failed$,
-          },
-        },
+        WebsocketStatusService,
       ],
     }).compileComponents()
 
+    websocket = TestBed.inject(WebsocketStatusService)
     fixture = TestBed.createComponent(DocumentVersionDropdownComponent)
     component = fixture.componentInstance
     component.documentId = 3
@@ -319,7 +312,11 @@ describe('DocumentVersionDropdownComponent', () => {
     const selectedEmitSpy = jest.spyOn(component.versionSelected, 'emit')
 
     component.onVersionFileSelected({ target: input } as Event)
-    finished$.next({ taskId: 'task-1' })
+    websocket.handleProgressUpdate({
+      task_id: 'task-1',
+      status: 'SUCCESS',
+      document_id: 20,
+    })
 
     expect(documentService.uploadVersion).toHaveBeenCalledWith(
       3,
@@ -344,7 +341,12 @@ describe('DocumentVersionDropdownComponent', () => {
     documentService.uploadVersion.mockReturnValue(of('task-1'))
 
     component.onVersionFileSelected({ target: input } as Event)
-    failed$.next({ taskId: 'task-1', message: 'processing failed' })
+    websocket.handleProgressUpdate({
+      task_id: 'task-1',
+      status: 'FAILED',
+      message: 'processing failed',
+      document_id: 3,
+    })
     await fixture.whenStable()
 
     expect(component.versionUploadState()).toEqual(UploadState.Failed)
@@ -388,8 +390,23 @@ describe('DocumentVersionDropdownComponent', () => {
   })
 
   it('ngOnChanges should clear upload status on document switch', () => {
-    component.versionUploadState.set(UploadState.Failed)
-    component.versionUploadError.set('something failed')
+    websocket.handleProgressUpdate({
+      task_id: 'fast',
+      status: 'FAILED',
+      message: 'something failed',
+      document_id: 3,
+    })
+    documentService.uploadVersion.mockReturnValue(of('fast'))
+    const input = document.createElement('input')
+    Object.defineProperty(input, 'files', {
+      value: [new File(['test'], 'version.pdf')],
+    })
+    input.addEventListener('change', (event) =>
+      component.onVersionFileSelected(event)
+    )
+    input.dispatchEvent(new Event('change'))
+    expect(component.versionUploadState()).toBe(UploadState.Failed)
+    expect(component.versionUploadError()).toBe('something failed')
     component.editingVersionId = 10
     component.versionLabelDraft = 'draft'
 

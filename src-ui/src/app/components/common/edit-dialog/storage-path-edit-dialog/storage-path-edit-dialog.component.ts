@@ -1,5 +1,5 @@
 import { AsyncPipe, NgTemplateOutlet } from '@angular/common'
-import { Component, OnDestroy, inject, signal } from '@angular/core'
+import { Component, OnDestroy, computed, inject, signal } from '@angular/core'
 import {
   FormControl,
   FormGroup,
@@ -11,10 +11,10 @@ import { NgSelectComponent } from '@ng-select/ng-select'
 import {
   Observable,
   Subject,
+  Subscription,
   catchError,
   concat,
   distinctUntilChanged,
-  filter,
   map,
   of,
   switchMap,
@@ -36,6 +36,9 @@ import { PermissionsFormComponent } from '../../input/permissions/permissions-fo
 import { SelectComponent } from '../../input/select/select.component'
 import { TextComponent } from '../../input/text/text.component'
 import { TextAreaComponent } from '../../input/textarea/textarea.component'
+
+type PathTest =
+  { state: 'idle' | 'testing' | 'failed' } | { state: 'ready'; path: string }
 
 @Component({
   selector: 'pngx-storage-path-edit-dialog',
@@ -65,9 +68,14 @@ export class StoragePathEditDialogComponent
   public documentsInput$ = new Subject<string>()
   public foundDocuments$: Observable<Document[]>
   private testDocument: Document
-  readonly testResult = signal<string>(undefined)
-  readonly testFailed = signal(false)
-  readonly testLoading = signal(false)
+  private pathRequest?: Subscription
+  private readonly pathTest = signal<PathTest>({ state: 'idle' })
+  readonly testResult = computed(() => {
+    const test = this.pathTest()
+    return test.state === 'ready' ? test.path : null
+  })
+  readonly testFailed = computed(() => this.pathTest().state === 'failed')
+  readonly testLoading = computed(() => this.pathTest().state === 'testing')
 
   constructor() {
     super()
@@ -98,23 +106,25 @@ export class StoragePathEditDialogComponent
   }
 
   public testPath(document: Document) {
-    if (!document) {
-      this.testResult.set(null)
+    this.pathRequest?.unsubscribe()
+    this.testDocument = document
+    const path = this.objectForm.get('path').value
+    if (!document || !path) {
+      this.pathTest.set({ state: 'idle' })
       return
     }
-    this.testDocument = document
-    this.testLoading.set(true)
-    ;(this.service as StoragePathService)
-      .testPath(this.objectForm.get('path').value, document.id)
-      .subscribe((result) => {
-        if (result?.length) {
-          this.testResult.set(result)
-          this.testFailed.set(false)
-        } else {
-          this.testResult.set(null)
-          this.testFailed.set(true)
-        }
-        this.testLoading.set(false)
+    this.pathTest.set({ state: 'testing' })
+    this.pathRequest = (this.service as StoragePathService)
+      .testPath(path, document.id)
+      .pipe(takeUntil(this.unsubscribeNotifier))
+      .subscribe({
+        next: (result) =>
+          this.pathTest.set(
+            result?.length
+              ? { state: 'ready', path: result }
+              : { state: 'failed' }
+          ),
+        error: () => this.pathTest.set({ state: 'failed' }),
       })
   }
 
@@ -125,10 +135,7 @@ export class StoragePathEditDialogComponent
   private initPathObservables() {
     this.objectForm
       .get('path')
-      .valueChanges.pipe(
-        takeUntil(this.unsubscribeNotifier),
-        filter((path) => path && !!this.testDocument)
-      )
+      .valueChanges.pipe(takeUntil(this.unsubscribeNotifier))
       .subscribe(() => {
         this.testPath(this.testDocument)
       })

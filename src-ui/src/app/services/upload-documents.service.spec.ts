@@ -113,6 +113,72 @@ describe('UploadDocumentsService', () => {
     ).toHaveLength(1)
   })
 
+  it('keeps worker progress when the HTTP response arrives late', () => {
+    uploadDocumentsService.uploadFile(new File(['one'], 'one.pdf'))
+    const req = httpTestingController.expectOne(
+      `${environment.apiBaseUrl}documents/post_document/`
+    )
+    req.event({ type: HttpEventType.UploadProgress, loaded: 20 })
+    const [file] = websocketStatusService.getConsumerStatus()
+    expect(file.getProgress()).toBe(0)
+    websocketStatusService.handleProgressUpdate({
+      task_id: 'job',
+      filename: 'one.pdf',
+      document_id: 1,
+      status: 'WORKING',
+      message: 'indexing',
+    })
+    req.flush('job')
+    expect(file.message).toBe('indexing')
+    expect(file.getProgress()).toBe(0.2)
+  })
+
+  it('matches same-name uploads by task ID when the second worker reports first', () => {
+    uploadDocumentsService.uploadFiles([
+      new File(['first'], 'scan.pdf'),
+      new File(['second'], 'scan.pdf'),
+    ])
+    const [first, second] = httpTestingController.match(
+      `${environment.apiBaseUrl}documents/post_document/`
+    )
+    websocketStatusService.handleProgressUpdate({
+      task_id: 'second',
+      filename: 'scan.pdf',
+      document_id: 2,
+      status: 'SUCCESS',
+    })
+    second.flush('second')
+    first.flush('first')
+    websocketStatusService.handleProgressUpdate({
+      task_id: 'first',
+      filename: 'scan.pdf',
+      document_id: 1,
+      status: 'SUCCESS',
+    })
+    expect(websocketStatusService.getConsumerStatus()).toHaveLength(2)
+    expect(websocketStatusService.getConsumerStatusCompleted()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ taskId: 'first', documentId: 1 }),
+        expect.objectContaining({ taskId: 'second', documentId: 2 }),
+      ])
+    )
+  })
+
+  it('does not attach a retry to a failed upload with the same filename', () => {
+    const failed = websocketStatusService.newFileUpload('one.pdf')
+    websocketStatusService.fail(failed, 'offline')
+    const retry = websocketStatusService.newFileUpload('one.pdf')
+    websocketStatusService.handleProgressUpdate({
+      task_id: 'retry',
+      filename: 'one.pdf',
+      document_id: 1,
+      status: 'SUCCESS',
+    })
+    expect(retry.phase).toBe(FileStatusPhase.SUCCESS)
+    expect(failed.message).toBe('offline')
+    expect(failed.taskId).toBeUndefined()
+  })
+
   it('updates progress on failure', () => {
     const file = new File(
       [new Blob(['testing'], { type: 'application/pdf' })],

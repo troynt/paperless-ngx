@@ -272,6 +272,20 @@ class TestTaskPostrunHandler:
         assert task.duration_seconds is not None
         assert task.wait_time_seconds is not None
 
+    def test_retry_then_duplicate_records_one_final_result(self) -> None:
+        task = self._started_task()
+        task_postrun_handler(task_id=task.task_id, state="RETRY")
+        task.refresh_from_db()
+        assert task.status == PaperlessTask.Status.STARTED
+        assert task.date_done is None
+
+        result = {"duplicate_of": 42, "duplicate_in_trash": False}
+        task_postrun_handler(task_id=task.task_id, state="SUCCESS", retval=result)
+        task.refresh_from_db()
+        assert task.status == PaperlessTask.Status.FAILURE
+        assert task.date_done is not None
+        assert task.result_data == result
+
     def test_skips_failure_state(self) -> None:
         """postrun skips FAILURE; task_failure_handler owns that path."""
         task = self._started_task()
