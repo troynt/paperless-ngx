@@ -102,16 +102,6 @@ export abstract class ManagementListComponent<T extends MatchingModel>
   private listRequest?: Subscription
   countLimit: number | null = null
 
-  onCountInput(input: HTMLInputElement) {
-    if (!input.validity.valid) {
-      this.clearSelection()
-      input.value = this.countLimit?.toString() ?? ''
-      this.toastService.showError($localize`Enter a positive whole number.`)
-      return
-    }
-    this.filterByCount(input.value === '' ? null : input.valueAsNumber)
-  }
-
   filterByCount(value: number | null) {
     this.countLimit = value
     this.page.set(1)
@@ -217,6 +207,9 @@ export abstract class ManagementListComponent<T extends MatchingModel>
     listOptions?: Record<string, boolean>
   ) {
     this.loading.set(true)
+    if (this.countLimit != null) {
+      extraParams = { ...extraParams, document_count__lt: this.countLimit }
+    }
     if (
       this.currentExtraParams?.document_count__lt !==
       extraParams?.document_count__lt
@@ -237,7 +230,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
         this.sortReverse(),
         this._nameFilter,
         true,
-        listOptions ? { ...extraParams, ...listOptions } : extraParams
+        { ...extraParams, ...listOptions }
       )
       .pipe(
         takeUntil(this.unsubscribeNotifier),
@@ -566,7 +559,7 @@ export abstract class ManagementListComponent<T extends MatchingModel>
             permissions,
             merge,
             all,
-            all ? this.getBulkEditFilters() : null
+            all || this.countLimit != null ? this.getBulkEditFilters() : null
           )
           .subscribe({
             next: () => {

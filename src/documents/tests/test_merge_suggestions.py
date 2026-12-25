@@ -1,12 +1,14 @@
 from datetime import timedelta
 from unittest import mock
 
+import pytest
 from django.test import override_settings
 from django.utils import timezone
 from kombu.exceptions import OperationalError
 from rest_framework.test import APITestCase
 
 from documents.merge_suggestions import DuplicatePairs
+from documents.merge_suggestions import local_matches
 from documents.models import Correspondent
 from documents.models import DocumentType
 from documents.models import MetadataMergeQueue
@@ -20,6 +22,28 @@ from documents.tasks import scan_merge_suggestions
 from paperless_ai.exceptions import LLMProviderError
 from paperless_testing.factories import UserFactory
 from paperless_testing.permissions import grant_global
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "tag_match", "correspondent_match"),
+    [
+        ("Acme", " ACME ", "exact", "exact"),
+        ("Smith", "Smyith", None, None),
+        ("Taylor", "Talyor", "spelling", "spelling"),
+        ("Morgan", "Mogran", "spelling", "spelling"),
+        ("John Smith", "Josh Smith", None, None),
+        ("North Coast", "South Coast", None, None),
+        ("North Valley", "South Valley", "spelling", None),
+        ("Taylor Morgan", "Talyor Mogran", "spelling", None),
+        ("Invoice 2024", "Invoice 2025", None, None),
+        ("Policy", "Policies", "plural", None),
+    ],
+)
+def test_local_spelling_limits(first, second, tag_match, correspondent_match):
+    items = [Tag(pk=1, name=first), Tag(pk=2, name=second)]
+    for correspondents, expected in ((False, tag_match), (True, correspondent_match)):
+        matches = list(local_matches(items, correspondents=correspondents))
+        assert matches == ([(1, 2, expected)] if expected else [])
 
 
 class TestMergeSuggestions(APITestCase):

@@ -1,7 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http'
-import { provideHttpClientTesting } from '@angular/common/http/testing'
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing'
 import { FormsModule, ReactiveFormsModule } from '@angular/forms'
 import { By } from '@angular/platform-browser'
 import { RouterTestingModule } from '@angular/router/testing'
@@ -81,7 +84,7 @@ describe('CustomFieldsComponent', () => {
     })
 
     customFieldsService = TestBed.inject(CustomFieldsService)
-    jest.spyOn(customFieldsService, 'listAll').mockReturnValue(
+    jest.spyOn(customFieldsService, 'list').mockReturnValue(
       of({
         count: fields.length,
         all: fields.map((o) => o.id),
@@ -99,6 +102,43 @@ describe('CustomFieldsComponent', () => {
     fixture.detectChanges()
     jest.useFakeTimers()
     jest.advanceTimersByTime(100)
+  })
+
+  it('filters unused fields without changing the shared field list', () => {
+    const list = jest.spyOn(customFieldsService, 'list')
+    list.mockReturnValueOnce(
+      of({ count: 1, results: [{ ...fields[0], document_count: 0 }] })
+    )
+    const input = fixture.nativeElement.querySelector('#documentCountLimit')
+    input.value = '1'
+    input.dispatchEvent(new Event('input'))
+    fixture.detectChanges()
+    expect(list.mock.lastCall[4]).toEqual({ document_count__lt: 1 })
+    expect(fixture.nativeElement.textContent).toContain('Field 1')
+    expect(fixture.nativeElement.textContent).not.toContain('Field 2')
+    fixture.nativeElement
+      .querySelector('pngx-document-count-filter button')
+      .click()
+    fixture.detectChanges()
+    expect(list.mock.lastCall[4]).toBeUndefined()
+    expect(fixture.nativeElement.textContent).toContain('Field 2')
+  })
+
+  it('rechecks the count on delete and refreshes a stale selection', () => {
+    const http = TestBed.inject(HttpTestingController)
+    component.reload(5)
+    let modal: NgbModalRef
+    modalService.activeInstances.subscribe((m) => (modal = m[m.length - 1]))
+    component.deleteField(fields[1])
+    modal.componentInstance.confirmClicked.emit()
+    const request = http.expectOne((req) => req.method === 'DELETE')
+    expect(request.request.params.get('document_count__lt')).toBe('5')
+    jest
+      .spyOn(customFieldsService, 'list')
+      .mockReturnValueOnce(of({ count: 0, results: [] }))
+    request.flush({}, { status: 404, statusText: 'Not Found' })
+    expect(component.fields()).toEqual([])
+    expect(component.countLimit()).toBe(5)
   })
 
   it('should support create, show notification on error / success', () => {

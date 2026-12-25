@@ -5669,7 +5669,7 @@ class BulkEditObjectsView(PassUserMixin):
         )
 
         filters = serializer.validated_data.get("filters") or {}
-        count_filtered = object_class is Tag and "document_count__lt" in filters
+        count_filtered = "document_count__lt" in filters
         if count_filtered:
             # Empty values are otherwise ignored by django-filter on a bulk delete.
             filters["document_count__lt"] = serializers.IntegerField(
@@ -5677,42 +5677,47 @@ class BulkEditObjectsView(PassUserMixin):
                 max_value=2147483647,
             ).run_validation(filters["document_count__lt"])
         if apply_to_all:
-            # Support all to avoid sending large lists of ids for bulk operations, with optional filters
+            objs = object_class.objects.filter(
+                id__in=permitted_object_ids(user, object_class, perm_codename),
+            )
+        else:
+            objs = object_class.objects.filter(pk__in=object_ids)
+
+        if apply_to_all or count_filtered:
             filterset_class = {
                 "tags": TagFilterSet,
                 "correspondents": CorrespondentFilterSet,
                 "document_types": DocumentTypeFilterSet,
                 "storage_paths": StoragePathFilterSet,
             }[object_type]
-            user_permitted_objects = object_class.objects.filter(
-                id__in=permitted_object_ids(user, object_class, perm_codename),
-            )
+            if count_filtered and object_class is not Tag:
+                # Bulk requests don't pass through PermissionsAwareDocumentCountMixin.
+                objs = objs.alias(
+                    document_count=Count(
+                        "documents",
+                        filter=get_document_count_filter_for_user(user),
+                        distinct=True,
+                    ),
+                )
             filterset = filterset_class(
                 data=filters,
-                queryset=user_permitted_objects,
+                queryset=objs,
                 request=request,
             )
             # .qs silently drops an invalid filter, which would select every object
             if not filterset.is_valid():
                 raise translate_validation(filterset.errors)
-            objs = filterset.qs
+            matched_ids = list(filterset.qs.values_list("pk", flat=True))
+            if not apply_to_all and len(matched_ids) != len(object_ids):
+                raise ValidationError(_("Some items no longer match the filter."))
+            object_ids = matched_ids
             if object_type == "tags" and not count_filtered:
-                editable_ids = set(user_permitted_objects.values_list("pk", flat=True))
-                all_ids = set(objs.values_list("pk", flat=True))
-                all_ids.update(Tag.get_hierarchy().descendants(all_ids) & editable_ids)
-                objs = object_class.objects.filter(pk__in=all_ids)
-            objs = objs.select_related("owner")
-            object_ids = list(objs.values_list("pk", flat=True))
-        else:
-            objs = object_class.objects.select_related("owner").filter(
-                pk__in=object_ids,
-            )
-            if count_filtered:
-                selected = TagFilterSet(data=filters, queryset=objs, request=request)
-                if not selected.is_valid():
-                    raise translate_validation(selected.errors)
-                if selected.qs.count() != len(object_ids):
-                    raise ValidationError(_("Some tags no longer match the filter."))
+                editable_ids = set(objs.values_list("pk", flat=True))
+                object_ids.extend(
+                    Tag.get_hierarchy().descendants(object_ids) & editable_ids,
+                )
+            # Only mutate the IDs checked above, not a live count filter.
+            objs = object_class.objects.filter(pk__in=object_ids)
 
         if object_type == "tags" and operation == "delete":
             if (
@@ -5726,10 +5731,7 @@ class BulkEditObjectsView(PassUserMixin):
                 raise ValidationError(
                     _("Move or select all child tags before deleting a parent tag."),
                 )
-            if count_filtered:
-                # Keep deletion scoped to the IDs just checked, not a live filter.
-                objs = Tag.objects.filter(pk__in=object_ids)
-            else:
+            if not count_filtered:
                 objs = _with_tag_descendants(objs)
 
         if not user.is_superuser:
@@ -5789,7 +5791,21 @@ class BulkEditObjectsView(PassUserMixin):
                 )
 
         elif operation == "delete":
+            # Match StoragePathViewSet.destroy when deleting from a filtered list.
+            affected = []
+            if object_class is StoragePath and count_filtered:
+                affected = list(
+                    Document.objects.filter(storage_path_id__in=object_ids).values_list(
+                        "pk",
+                        flat=True,
+                    ),
+                )
             objs.delete()
+            if affected:
+                bulk_edit.bulk_update_documents.apply_async(
+                    kwargs={"document_ids": affected},
+                    headers={"trigger_source": PaperlessTask.TriggerSource.SYSTEM},
+                )
 
         return Response({"result": "OK"})
 

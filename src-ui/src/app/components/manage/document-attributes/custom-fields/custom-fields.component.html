@@ -1,3 +1,4 @@
+<pngx-document-count-filter class="d-inline-block mb-3" [limit]="countLimit()" (limitChange)="reload($event)" />
 <ul class="list-group">
 
   <li class="list-group-item">
@@ -66,7 +67,9 @@
       </div>
     </li>
   }
-  @if (!loading() && fields().length === 0) {
+  @if (!loading() && fields().length === 0 && countLimit() === null) {
     <li class="list-group-item" i18n>No fields defined.</li>
+  } @else if (!loading() && fields().length === 0) {
+    <li class="list-group-item" i18n>No matching fields.</li>
   }
 </ul>

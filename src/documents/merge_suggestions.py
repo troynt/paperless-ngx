@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from pydantic import Field
 from pydantic import StrictInt
 from rapidfuzz import process
+from rapidfuzz.distance import DamerauLevenshtein
 from rapidfuzz.distance import Levenshtein
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError
@@ -110,12 +111,13 @@ def local_matches(items, *, correspondents: bool):
     }
     seen = {}
     for pk, name in names.items():
-        # RapidFuzz applies the cutoff in native code, without an n x n matrix.
+        # Cheap candidate filter only: each adjacent swap costs at most two
+        # ordinary edits. Four also covers plurals like "policy" / "policies".
         for other, distance, other_pk in process.extract_iter(
             name,
             seen,
             scorer=Levenshtein.distance,
-            score_cutoff=3,
+            score_cutoff=2 if correspondents else 4,
         ):
             short, long = sorted((name, other), key=len)
             if distance == 0:
@@ -123,11 +125,14 @@ def local_matches(items, *, correspondents: bool):
             elif _plural(short) == long:
                 if not correspondents:
                     yield other_pk, pk, "plural"
-            elif distance <= min(2, len(short) // 4) and re.findall(
-                r"\d+",
-                short,
-            ) == re.findall(r"\d+", long):
-                yield other_pk, pk, "spelling"
+            elif len(short) >= 6:
+                limit = 1 if correspondents or len(short) < 12 else 2
+                if DamerauLevenshtein.distance(
+                    short,
+                    long,
+                    score_cutoff=limit,
+                ) <= limit and re.findall(r"\d+", short) == re.findall(r"\d+", long):
+                    yield other_pk, pk, "spelling"
         seen[pk] = name
 
 

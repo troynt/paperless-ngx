@@ -15,6 +15,7 @@ import { SortableDirective } from 'src/app/directives/sortable.directive'
 import { CustomDatePipe } from 'src/app/pipes/custom-date.pipe'
 import { PermissionType } from 'src/app/services/permissions.service'
 import { CorrespondentService } from 'src/app/services/rest/correspondent.service'
+import { DocumentCountFilterComponent } from '../../document-count-filter.component'
 import { ManagementListComponent } from '../management-list.component'
 
 @Component({
@@ -23,6 +24,7 @@ import { ManagementListComponent } from '../management-list.component'
   styleUrls: ['./../management-list.component.scss'],
   providers: [{ provide: CustomDatePipe }],
   imports: [
+    DocumentCountFilterComponent,
     SortableDirective,
     IfPermissionsDirective,
     FormsModule,
@@ -70,7 +72,7 @@ export class CorrespondentListComponent extends ManagementListComponent<Correspo
   }
 
   public reloadData(): void {
-    super.reloadData({ last_correspondence: true })
+    super.reloadData(null, { last_correspondence: true })
   }
 
   getDeleteMessage(object: Correspondent) {

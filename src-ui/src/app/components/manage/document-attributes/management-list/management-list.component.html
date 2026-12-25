@@ -6,18 +6,8 @@
     </div>
   </div>
 
-  @if (permissionType === PermissionType.Tag) {
-    <div class="col-auto mb-2 mb-xl-0">
-      <div class="input-group input-group-sm">
-        <label class="input-group-text" for="tagCountLimit" i18n>Fewer documents than</label>
-        <input #countInput id="tagCountLimit" class="form-control" style="width: 6rem" type="number" min="1" max="2147483647" step="1"
-          [value]="countLimit ?? ''" (input)="onCountInput(countInput)" placeholder="Any" i18n-placeholder>
-        @if (countLimit !== null) {
-          <button class="btn btn-outline-secondary" (click)="filterByCount(null)" i18n>Clear</button>
-        }
-      </div>
-    </div>
-  }
+  <pngx-document-count-filter class="col-auto mb-2 mb-xl-0" [limit]="countLimit"
+    (limitChange)="filterByCount($event)" (invalidLimit)="clearSelection()" />
   @if (canReviewSuggestions) {
     <div class="col-auto mb-2 mb-xl-0">
       <button class="btn btn-sm btn-outline-primary" (click)="openSuggestions()" i18n>Find duplicates</button>

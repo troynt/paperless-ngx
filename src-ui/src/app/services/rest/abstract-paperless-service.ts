@@ -152,9 +152,12 @@ export abstract class AbstractPaperlessService<T extends ObjectWithId> {
     return this.http.post<T>(this.getResourceUrl(), o)
   }
 
-  delete(o: T): Observable<any> {
+  delete(
+    o: T,
+    params?: Record<string, string | number | boolean>
+  ): Observable<any> {
     this.clearCache()
-    return this.http.delete(this.getResourceUrl(o.id))
+    return this.http.delete(this.getResourceUrl(o.id), { params })
   }
 
   update(o: T): Observable<T> {

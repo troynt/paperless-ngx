@@ -5,7 +5,7 @@ import {
   NgbModal,
   NgbPaginationModule,
 } from '@ng-bootstrap/ng-bootstrap'
-import { takeUntil, tap } from 'rxjs'
+import { Subscription, takeUntil } from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import { ConfirmDialogComponent } from 'src/app/components/common/confirm-dialog/confirm-dialog.component'
 import { CustomFieldEditDialogComponent } from 'src/app/components/common/edit-dialog/custom-field-edit-dialog/custom-field-edit-dialog.component'
@@ -25,12 +25,14 @@ import { DocumentService } from 'src/app/services/rest/document.service'
 import { SavedViewService } from 'src/app/services/rest/saved-view.service'
 import { SettingsService } from 'src/app/services/settings.service'
 import { ToastService } from 'src/app/services/toast.service'
+import { DocumentCountFilterComponent } from '../document-count-filter.component'
 
 @Component({
   selector: 'pngx-custom-fields',
   templateUrl: './custom-fields.component.html',
   styleUrls: ['./custom-fields.component.scss'],
   imports: [
+    DocumentCountFilterComponent,
     IfPermissionsDirective,
     NgbDropdownModule,
     NgbPaginationModule,
@@ -52,24 +54,40 @@ export class CustomFieldsComponent
   private readonly savedViewService = inject(SavedViewService)
 
   readonly fields = signal<CustomField[]>([])
+  readonly countLimit = signal<number | null>(null)
+  private listRequest?: Subscription
+
+  private countFilter() {
+    const limit = this.countLimit()
+    return limit == null ? undefined : { document_count__lt: limit }
+  }
 
   ngOnInit() {
     this.reload()
   }
 
-  reload() {
+  reload(limit = this.countLimit()) {
+    this.countLimit.set(limit)
     this.loading.set(true)
-    this.customFieldsService
-      .listAll()
-      .pipe(
-        takeUntil(this.unsubscribeNotifier),
-        tap((r) => {
-          this.fields.set(r.results)
-        })
-      )
-      .subscribe(() => {
-        this.show.set(true)
-        this.loading.set(false)
+    this.fields.set([])
+    this.listRequest?.unsubscribe()
+    // listAll() shares one cached response across filters and other screens.
+    this.listRequest = this.customFieldsService
+      .list(1, 100000, null, false, this.countFilter())
+      .pipe(takeUntil(this.unsubscribeNotifier))
+      .subscribe({
+        next: ({ results }) => {
+          this.fields.set(results)
+          this.show.set(true)
+          this.loading.set(false)
+        },
+        error: (error) => {
+          this.loading.set(false)
+          this.toastService.showError(
+            $localize`Could not load custom fields.`,
+            error
+          )
+        },
       })
   }
 
@@ -108,7 +126,7 @@ export class CustomFieldsComponent
     modal.componentInstance.btnCaption = $localize`Proceed`
     modal.componentInstance.confirmClicked.subscribe(() => {
       modal.componentInstance.buttonsEnabled.set(false)
-      this.customFieldsService.delete(field).subscribe({
+      this.customFieldsService.delete(field, this.countFilter()).subscribe({
         next: () => {
           modal.close()
           this.toastService.showSuccess(
@@ -121,6 +139,15 @@ export class CustomFieldsComponent
           this.reload()
         },
         error: (e) => {
+          if (e.status === 404 && this.countLimit() !== null) {
+            modal.close()
+            this.reload()
+            this.toastService.showError(
+              $localize`This field was removed or no longer matches the filter.`
+            )
+            return
+          }
+          modal.componentInstance.buttonsEnabled.set(true)
           this.toastService.showError(
             $localize`Error deleting field "${field.name}".`,
             e
