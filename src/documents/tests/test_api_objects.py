@@ -2,6 +2,7 @@ import datetime
 import json
 from unittest import mock
 
+import pytest
 from django.contrib.auth.models import Group
 from django.contrib.auth.models import User
 from django.db import connection
@@ -10,6 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from guardian.shortcuts import get_groups_with_perms
 from guardian.shortcuts import get_users_with_perms
 from rest_framework import status
+from rest_framework.test import APIClient
 from rest_framework.test import APITestCase
 
 from documents.models import Correspondent
@@ -25,11 +27,95 @@ from documents.models import WorkflowAction
 from documents.models import WorkflowTrigger
 from documents.serialisers import PostDocumentSerializer
 from paperless_testing.dirs import DirectoriesMixin
+from paperless_testing.factories import CorrespondentFactory
+from paperless_testing.factories import CustomFieldFactory
+from paperless_testing.factories import CustomFieldInstanceFactory
 from paperless_testing.factories import DocumentFactory
+from paperless_testing.factories import DocumentTypeFactory
 from paperless_testing.factories import SavedViewFactory
+from paperless_testing.factories import StoragePathFactory
 from paperless_testing.factories import UserFactory
 from paperless_testing.permissions import grant_global
 from paperless_testing.permissions import grant_object
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("resource", "factory", "relation"),
+    [
+        ("correspondents", CorrespondentFactory, "correspondent"),
+        ("document_types", DocumentTypeFactory, "document_type"),
+        ("storage_paths", StoragePathFactory, "storage_path"),
+        ("custom_fields", CustomFieldFactory, None),
+    ],
+)
+def test_attribute_count_filter(resource, factory, relation):
+    user = UserFactory()
+    model = factory._meta.model
+    grant_global(
+        user,
+        f"view_{model._meta.model_name}",
+        f"delete_{model._meta.model_name}",
+        "view_document",
+    )
+    client = APIClient()
+    client.force_authenticate(user)
+    unused = factory(name="Match unused")
+    rare = factory(name="Match rare")
+    frequent = factory(name="Match frequent")
+    unrelated = factory(name="Other")
+
+    def attach(item, owner):
+        if relation:
+            return DocumentFactory(owner=owner, **{relation: item})
+        doc = DocumentFactory(owner=owner)
+        CustomFieldInstanceFactory(field=item, document=doc)
+        return doc
+
+    for _ in range(5):
+        attach(frequent, user)
+    docs = [attach(rare, user) for _ in range(4)]
+    hidden = attach(rare, UserFactory())
+    attach(rare, user).delete()
+    filters = {"document_count__lt": 5, "name__icontains": "Match"}
+    url = f"/api/{resource}/"
+    for page, (item, count) in enumerate([(rare, 4), (unused, 0)], start=1):
+        response = client.get(
+            url,
+            {**filters, "ordering": "name", "page_size": 1, "page": page},
+        )
+        assert response.status_code == 200
+        assert response.data["count"] == 2
+        (row,) = response.data["results"]
+        assert (row["id"], row["document_count"]) == (item.pk, count)
+    if not relation:
+        # A field that gained a document after filtering must not be deleted.
+        attach(rare, user)
+        response = client.delete(f"{url}{rare.pk}/?document_count__lt=5")
+        assert response.status_code == 404
+        assert model.objects.filter(pk=rare.pk).exists()
+        return
+
+    payload = {"object_type": resource, "operation": "delete", "filters": filters}
+    bulk = "/api/bulk_edit_objects/"
+    assert (
+        client.post(
+            bulk,
+            {**payload, "objects": [frequent.pk]},
+            format="json",
+        ).status_code
+        == 400
+    )
+    with mock.patch("documents.bulk_edit.bulk_update_documents.apply_async") as update:
+        assert (
+            client.post(bulk, {**payload, "all": True}, format="json").status_code
+            == 200
+        )
+        if resource == "storage_paths":
+            assert set(update.call_args.kwargs["kwargs"]["document_ids"]) == {
+                doc.pk for doc in [*docs, hidden]
+            }
+    assert set(model.objects.all()) == {frequent, unrelated}
 
 
 class TestApiObjects(DirectoriesMixin, APITestCase):

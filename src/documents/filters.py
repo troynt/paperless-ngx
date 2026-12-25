@@ -96,7 +96,19 @@ CUSTOM_FIELD_QUERY_MAX_ATOMS = 20
 logger = logging.getLogger("paperless.api")
 
 
-class MetadataFilterSet(FilterSet):
+class DocumentCountFilterSet(FilterSet):
+    document_count__lt = NumberFilter(
+        method="filter_document_count",
+        min_value=1,
+        max_value=2147483647,
+        decimal_places=0,
+    )
+
+    def filter_document_count(self, queryset, name, value):
+        return queryset.filter(document_count__lt=int(value))
+
+
+class MetadataFilterSet(DocumentCountFilterSet):
     name__icontains = CharFilter(method="filter_name")
 
     def filter_name(self, queryset, name, value):
@@ -115,13 +127,6 @@ class CorrespondentFilterSet(MetadataFilterSet):
 
 
 class TagFilterSet(MetadataFilterSet):
-    document_count__lt = NumberFilter(
-        method="filter_document_count",
-        min_value=1,
-        max_value=2147483647,
-        decimal_places=0,
-    )
-
     def filter_document_count(self, queryset, name, value):
         # Excluding the groups at/above the limit also keeps unused tags.
         above_limit = (
@@ -157,7 +162,7 @@ class DocumentTypeFilterSet(MetadataFilterSet):
         }
 
 
-class StoragePathFilterSet(FilterSet):
+class StoragePathFilterSet(DocumentCountFilterSet):
     class Meta:
         model = StoragePath
         fields = {
@@ -271,7 +276,7 @@ class SharedByUser(Filter):
         )
 
 
-class CustomFieldFilterSet(FilterSet):
+class CustomFieldFilterSet(DocumentCountFilterSet):
     class Meta:
         model = CustomField
         fields = {

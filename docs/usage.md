@@ -163,10 +163,15 @@ documents and rules. Move any children of a tag you are merging away first.
 
 On **Tags**, **Correspondents** or **Document types**, select **Find duplicates**.
 In **Potential duplicates**, choose **Scan for duplicates**.
-The background job compares names across
-all pages, ignoring list filters. It checks for spelling differences using
-Levenshtein distance and common English plurals (except for correspondents).
-It only compares items with the same owner.
+The background job compares names with the same owner across all pages,
+ignoring list filters. Local spelling checks use Damerau-Levenshtein distance:
+swapping adjacent letters counts as one edit, so `Taylor` matches `Talyor`.
+The shorter normalized name must have at least six characters. Correspondents
+allow one edit at most. Tags and document types allow one edit for 6–11
+characters and two for 12 or more. Numbers must match.
+
+Exact matches after normalization and common English plurals are checked
+separately. Plural matching is disabled for correspondents.
 
 When [Paperless AI](advanced_usage.md#ai-features) is enabled, you can also opt
 in to sending names to the configured AI provider for that scan. No documents
@@ -184,14 +189,18 @@ list. Open **Find duplicates** again to review your queue. **Review** opens
 the normal merge dialog; nothing changes until you confirm. **Dismiss** hides
 that pair from future scans unless the names or ownership change.
 
-#### Finding rarely used tags
+#### Finding rarely used attributes
 
-On **Tags**, enter `5` in **Fewer documents than** to see tags on zero to
-four documents visible to you, excluding trash. Use `1` for unused tags.
-Results are flat, so a child tag can match independently of its parent.
-**Select all** includes matches across pages. Deleting a parent is blocked
-if any child is outside the selection. A low visible count does not guarantee
-that other users aren't using the tag.
+On **Tags**, **Correspondents**, **Document types**, **Storage paths** or
+**Custom fields**, enter `5` in **Fewer documents than** to find items on
+zero to four documents visible to you, excluding trash. Enter `1` to see
+items with no visible documents. Other users may still be using them.
+If an item no longer matches the count limit when you try to delete it,
+Paperless leaves it in place.
+
+Where available, **Select all** includes matches across pages. Filtered tags
+are shown in a flat list so a child can match independently of its parent.
+Deleting a parent is blocked if any child is outside the selection.
 
 #### Managing synonyms
 

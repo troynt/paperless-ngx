@@ -431,10 +431,12 @@ describe('ManagementListComponent', () => {
   })
 
   it('rejects invalid thresholds and prevents selecting stale rows while reloading', () => {
-    const input: HTMLInputElement =
-      fixture.nativeElement.querySelector('#tagCountLimit')
+    const input: HTMLInputElement = fixture.nativeElement.querySelector(
+      '#documentCountLimit'
+    )
     input.value = '5'
     input.dispatchEvent(new Event('input'))
+    fixture.detectChanges()
     component.selectAll()
     expect(component.hasSelection).toBe(true)
     input.value = '0'

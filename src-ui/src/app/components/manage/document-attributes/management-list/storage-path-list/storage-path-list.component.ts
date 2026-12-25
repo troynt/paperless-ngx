@@ -14,6 +14,7 @@ import { IfPermissionsDirective } from 'src/app/directives/if-permissions.direct
 import { SortableDirective } from 'src/app/directives/sortable.directive'
 import { PermissionType } from 'src/app/services/permissions.service'
 import { StoragePathService } from 'src/app/services/rest/storage-path.service'
+import { DocumentCountFilterComponent } from '../../document-count-filter.component'
 import { ManagementListComponent } from '../management-list.component'
 
 @Component({
@@ -21,6 +22,7 @@ import { ManagementListComponent } from '../management-list.component'
   templateUrl: './../management-list.component.html',
   styleUrls: ['./../management-list.component.scss'],
   imports: [
+    DocumentCountFilterComponent,
     SortableDirective,
     IfPermissionsDirective,
     FormsModule,

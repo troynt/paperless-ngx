@@ -14,6 +14,7 @@ import { IfPermissionsDirective } from 'src/app/directives/if-permissions.direct
 import { SortableDirective } from 'src/app/directives/sortable.directive'
 import { PermissionType } from 'src/app/services/permissions.service'
 import { TagService } from 'src/app/services/rest/tag.service'
+import { DocumentCountFilterComponent } from '../../document-count-filter.component'
 import { ManagementListComponent } from '../management-list.component'
 
 @Component({
@@ -21,6 +22,7 @@ import { ManagementListComponent } from '../management-list.component'
   templateUrl: './../management-list.component.html',
   styleUrls: ['./../management-list.component.scss'],
   imports: [
+    DocumentCountFilterComponent,
     SortableDirective,
     IfPermissionsDirective,
     FormsModule,
@@ -82,11 +84,9 @@ export class TagListComponent extends ManagementListComponent<Tag> {
 
   override reloadData(extraParams: { [key: string]: any } = null) {
     const params =
-      this.countLimit != null
-        ? { ...extraParams, document_count__lt: this.countLimit }
-        : this.nameFilter?.length
-          ? extraParams
-          : { ...extraParams, is_root: true }
+      this.countLimit != null || this.nameFilter?.length
+        ? extraParams
+        : { ...extraParams, is_root: true }
     super.reloadData(params, {
       include_document_count:
         this.countLimit != null || this.sortField() === 'document_count',

@@ -362,10 +362,12 @@ Pass the key as `suggestion_key` with the reviewed pair in the normal merge
 request to reject stale matches. To dismiss without merging, send
 `{"key": "..."}` to `POST /api/tags/dismiss_merge_suggestion/`.
 
-`GET /api/tags/?document_count__lt=5` returns a flat, paginated list of tags
-with fewer than five visible, non-trashed documents. For filtered bulk deletion,
-pass the same positive integer in `filters.document_count__lt` to
-`POST /api/bulk_edit_objects/`. Children outside the selection are not deleted;
+`GET /api/correspondents/?document_count__lt=5` returns correspondents with
+fewer than five visible, non-trashed documents. The same filter works on
+`tags`, `document_types`, `storage_paths` and `custom_fields`. Filtered tags
+are returned as a flat list. For resources supporting bulk edits, pass the
+same positive integer in `filters.document_count__lt` to
+`POST /api/bulk_edit_objects/`. Child tags outside the selection are not deleted;
 move them or select them explicitly before deleting their parent.
 
 ## Document filter counts

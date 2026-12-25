@@ -7,6 +7,7 @@ import { NgbPaginationModule } from '@ng-bootstrap/ng-bootstrap'
 import { of } from 'rxjs'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
 import { SortableDirective } from 'src/app/directives/sortable.directive'
+import { PermissionsService } from 'src/app/services/permissions.service'
 import { CorrespondentService } from 'src/app/services/rest/correspondent.service'
 import { PageHeaderComponent } from '../../../../common/page-header/page-header.component'
 import { CorrespondentListComponent } from './correspondent-list.component'
@@ -37,6 +38,25 @@ describe('CorrespondentListComponent', () => {
   })
 
   // Tests are included in management-list.component.spec.ts
+
+  it('filters by count without merge permissions and keeps last-used dates', () => {
+    jest
+      .spyOn(TestBed.inject(PermissionsService), 'currentUserCan')
+      .mockReturnValue(false)
+    const list = jest
+      .spyOn(correspondentsService, 'listFiltered')
+      .mockReturnValue(of({ count: 0, results: [] }))
+    fixture = TestBed.createComponent(CorrespondentListComponent)
+    fixture.detectChanges()
+    expect(fixture.nativeElement.textContent).not.toContain('Find duplicates')
+    const input = fixture.nativeElement.querySelector('#documentCountLimit')
+    input.value = '5'
+    input.dispatchEvent(new Event('input'))
+    expect(list.mock.lastCall[6]).toEqual({
+      last_correspondence: true,
+      document_count__lt: 5,
+    })
+  })
 
   it('selects only the correspondents on the current page', () => {
     const list = TestBed.createComponent(
