@@ -42,6 +42,7 @@ from documents.models import CustomField
 from documents.models import CustomFieldInstance
 from documents.models import Document
 from documents.models import DocumentType
+from documents.models import MetadataMergeQueue
 from documents.models import OcrTemplate
 from documents.models import OcrTemplateZone
 from documents.models import PaperlessTask
@@ -873,6 +874,8 @@ def run_workflows(
 # ---------------------------------------------------------------------------
 
 BULK_OPERATION_TASK_NAME = "documents.bulk_operations.execute_bulk_operation"
+SCAN_TASK_NAME = "documents.tasks.scan_merge_suggestions"
+NOTIFIED_TASKS = {BULK_OPERATION_TASK_NAME, SCAN_TASK_NAME}
 
 TRACKED_TASKS: dict[str, PaperlessTask.TaskType] = {
     "documents.tasks.consume_file": PaperlessTask.TaskType.CONSUME_FILE,
@@ -888,6 +891,7 @@ TRACKED_TASKS: dict[str, PaperlessTask.TaskType] = {
     "documents.bulk_edit.delete": PaperlessTask.TaskType.BULK_DELETE,
     "documents.tasks.apply_ai_suggestions": PaperlessTask.TaskType.APPLY_AI_SUGGESTIONS,
     BULK_OPERATION_TASK_NAME: PaperlessTask.TaskType.BULK_UPDATE,
+    SCAN_TASK_NAME: PaperlessTask.TaskType.SCAN_DUPLICATES,
 }
 
 
@@ -897,7 +901,7 @@ def _postrun_status(state: str | None, result: object) -> PaperlessTask.Status |
         return None
     if isinstance(result, dict) and "duplicate_of" in result:
         return PaperlessTask.Status.FAILURE
-    if state == "REVOKED":
+    if state == "REVOKED" or (isinstance(result, dict) and result.get("scan_expired")):
         return PaperlessTask.Status.REVOKED
     return PaperlessTask.Status.SUCCESS
 
@@ -1001,6 +1005,9 @@ def before_task_publish_handler(
         return
 
     task_name = headers.get("task", "")
+    # Duplicate scans create the owned task atomically with their review queue.
+    if task_name == SCAN_TASK_NAME:
+        return
     task_type = TRACKED_TASKS.get(task_name)
     if task_type is None:
         return
@@ -1044,6 +1051,15 @@ def before_task_publish_handler(
         logger.exception("Creating PaperlessTask failed")
 
 
+def _updatable_tasks(task_id: str):
+    # A redelivered scan sees an inactive queue. Don't replace the recorded
+    # result with an expiry or send a second notification for the same scan.
+    return PaperlessTask.objects.filter(task_id=task_id).exclude(
+        task_type=PaperlessTask.TaskType.SCAN_DUPLICATES,
+        status__in=PaperlessTask.COMPLETE_STATUSES,
+    )
+
+
 @task_prerun.connect
 def task_prerun_handler(sender=None, task_id=None, task=None, **kwargs) -> None:
     """
@@ -1057,7 +1073,7 @@ def task_prerun_handler(sender=None, task_id=None, task=None, **kwargs) -> None:
         return
     try:
         close_old_connections()
-        PaperlessTask.objects.filter(task_id=task_id).update(
+        _updatable_tasks(task_id).update(
             status=PaperlessTask.Status.STARTED,
             date_started=timezone.now(),
         )
@@ -1071,6 +1087,24 @@ def _send_bulk_operation_status(task: PaperlessTask | None) -> None:
         if task is None or task.owner_id is None:
             return
         result_data = task.result_data or {}
+        scan_data = {}
+        if task.task_type == PaperlessTask.TaskType.SCAN_DUPLICATES:
+            scan_data = {
+                "kind": task.input_data["kind"],
+                "suggestion_count": result_data.get("suggestion_count"),
+                "ai_failed": result_data.get("ai_failed", False),
+            }
+            if task.status in (
+                PaperlessTask.Status.FAILURE,
+                PaperlessTask.Status.REVOKED,
+            ):
+                # A revoked task may never reach the worker's cleanup.
+                MetadataMergeQueue.objects.filter(
+                    user_id=task.owner_id,
+                    kind=task.input_data["kind"],
+                    started=task.input_data["started"],
+                    status="running",
+                ).update(status="failed")
         async_to_sync(get_channel_layer().group_send)(
             f"bulk_operations_{task.owner_id}",
             {
@@ -1079,6 +1113,7 @@ def _send_bulk_operation_status(task: PaperlessTask | None) -> None:
                     "task_id": task.task_id,
                     "status": task.status,
                     "operation": task.input_data["operation"],
+                    **scan_data,
                     **(
                         {"attempt": result_data["attempt"]}
                         if "attempt" in result_data
@@ -1147,8 +1182,13 @@ def task_postrun_handler(
             task_instance.result_data = retval
             changed_fields.append("result_data")
 
-        task_instance.save(update_fields=changed_fields)
-        if task and task.name == BULK_OPERATION_TASK_NAME:
+        if task_instance.task_type == PaperlessTask.TaskType.SCAN_DUPLICATES:
+            updates = {field: getattr(task_instance, field) for field in changed_fields}
+            if not _updatable_tasks(task_id).update(**updates):
+                return
+        else:
+            task_instance.save(update_fields=changed_fields)
+        if task and task.name in NOTIFIED_TASKS:
             _send_bulk_operation_status(task_instance)
     except Exception:  # pragma: no cover
         logger.exception("Updating PaperlessTask failed")
@@ -1214,8 +1254,9 @@ def task_failure_handler(
                 update_fields["wait_time_seconds"] = (
                     date_started - date_created
                 ).total_seconds()
-            task_qs.update(**update_fields)
-            if sender and sender.name == BULK_OPERATION_TASK_NAME:
+            if not _updatable_tasks(task_id).update(**update_fields):
+                return
+            if sender and sender.name in NOTIFIED_TASKS:
                 _send_bulk_operation_status(task_qs.first())
     except Exception:  # pragma: no cover
         logger.exception("Updating PaperlessTask on failure failed")
@@ -1253,16 +1294,15 @@ def task_revoked_handler(
             reason = "Task expired before execution."
         elif terminated:
             reason = "Task terminated during execution."
-        task_qs = PaperlessTask.objects.filter(task_id=task_id)
-        task_qs.update(
+        updated = _updatable_tasks(task_id).update(
             status=PaperlessTask.Status.REVOKED,
             date_done=timezone.now(),
             result_data={
                 "reason": (reason + " Check worker logs for details."),
             },
         )
-        if sender and sender.name == BULK_OPERATION_TASK_NAME:
-            _send_bulk_operation_status(task_qs.first())
+        if updated and sender and sender.name in NOTIFIED_TASKS:
+            _send_bulk_operation_status(PaperlessTask.objects.get(task_id=task_id))
     except Exception:  # pragma: no cover
         logger.exception("Updating PaperlessTask on revocation failed")
 

@@ -103,7 +103,7 @@ def scan_merge_suggestions(
     started: str,
     *,
     use_ai: bool = False,
-) -> None:
+) -> dict:
     from documents.merge_suggestions import scan
     from documents.models import MetadataMergeQueue
 
@@ -113,15 +113,22 @@ def scan_merge_suggestions(
         .defer("suggestions")
         .first()
     )
+    expired = {
+        "scan_expired": True,
+        "reason": "Duplicate scan expired or was replaced.",
+    }
     if not queue:
-        return
+        return expired
     changes = {"status": "failed"}
     try:
         suggestions, status = scan(queue, use_ai=use_ai)
         changes = {"suggestions": suggestions, "status": status}
     finally:
         # Recompute expiry after potentially slow provider calls.
-        MetadataMergeQueue.active_scan(queue_id, started).update(**changes)
+        updated = MetadataMergeQueue.active_scan(queue_id, started).update(**changes)
+    if not updated:
+        return expired
+    return {"suggestion_count": len(suggestions), "ai_failed": status == "ai_failed"}
 
 
 @shared_task(ignore_result=True)

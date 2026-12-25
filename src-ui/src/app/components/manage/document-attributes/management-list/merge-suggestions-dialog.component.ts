@@ -11,6 +11,7 @@ import {
   MergeSuggestion,
 } from 'src/app/services/rest/abstract-name-filter-service'
 import { SettingsService } from 'src/app/services/settings.service'
+import { TaskNotificationService } from 'src/app/services/task-notification.service'
 import { ToastService } from 'src/app/services/toast.service'
 
 @Component({
@@ -111,6 +112,7 @@ export class MergeSuggestionsDialogComponent<
 > implements OnInit {
   readonly modal = inject(NgbActiveModal)
   private readonly toast = inject(ToastService)
+  private readonly notifications = inject(TaskNotificationService)
   readonly aiEnabled = inject(SettingsService).getSignal<boolean>(
     SETTINGS_KEYS.AI_ENABLED
   )
@@ -175,7 +177,15 @@ export class MergeSuggestionsDialogComponent<
     const useAI = this.aiEnabled() && this.useAI
     this.useAI = false
     this.service.scanDuplicates(useAI).subscribe({
-      next: () => this.load(),
+      next: (response) => {
+        if (response?.task_id) {
+          this.notifications.showQueued(
+            response.task_id,
+            $localize`Duplicate scan queued for ${this.typeNamePlural}.`
+          )
+        }
+        this.load()
+      },
       error: (error) => {
         this.busy.set(false)
         this.toast.showError($localize`Could not start duplicate scan.`, error)

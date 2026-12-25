@@ -4,6 +4,7 @@ import os
 import platform
 import re
 import tempfile
+import uuid
 import zipfile
 from collections import Counter
 from collections import deque
@@ -240,6 +241,7 @@ from documents.serialisers import MergeDocumentsAsVersionsSerializer
 from documents.serialisers import MergeDocumentsSerializer
 from documents.serialisers import MergeMetadataSerializer
 from documents.serialisers import MergeQueueSerializer
+from documents.serialisers import MergeScanResponseSerializer
 from documents.serialisers import MergeScanSerializer
 from documents.serialisers import NoteCreateSerializer
 from documents.serialisers import NotesSerializer
@@ -599,7 +601,10 @@ class MetadataMergeMixin:
         check_merge_permissions(request.user, self.model)
         return Response(review_queue(request.user, self.model))
 
-    @extend_schema(request=MergeScanSerializer, responses={202: None})
+    @extend_schema(
+        request=MergeScanSerializer,
+        responses={202: MergeScanResponseSerializer},
+    )
     @action(detail=False, methods=["post"], permission_classes=(IsAuthenticated,))
     def scan_duplicates(self, request):
         check_merge_permissions(request.user, self.model)
@@ -608,6 +613,12 @@ class MetadataMergeMixin:
         use_ai = serializer.validated_data["use_ai"]
         if use_ai and not AIConfig().ai_enabled:
             raise ValidationError(_("Paperless AI is disabled."))
+        task_id = str(uuid.uuid4())
+        source = (
+            PaperlessTask.TriggerSource.WEB_UI
+            if serializer.validated_data["from_webui"]
+            else PaperlessTask.TriggerSource.MANUAL
+        )
         with transaction.atomic():
             queue, _created = (
                 MetadataMergeQueue.objects.select_for_update().get_or_create(
@@ -620,25 +631,51 @@ class MetadataMergeMixin:
             queue.started = timezone.now()
             queue.status = "running"
             queue.save(update_fields=["started", "status"])
+            started = queue.started.isoformat()
+            PaperlessTask.objects.create(
+                task_id=task_id,
+                owner=request.user,
+                task_type=PaperlessTask.TaskType.SCAN_DUPLICATES,
+                trigger_source=source,
+                input_data={
+                    "operation": PaperlessTask.TaskType.SCAN_DUPLICATES,
+                    "kind": queue.kind,
+                    "use_ai": use_ai,
+                    "started": started,
+                },
+            )
 
             def enqueue():
                 from kombu.exceptions import OperationalError
 
                 try:
-                    scan_merge_suggestions.delay(
-                        queue.pk,
-                        queue.started.isoformat(),
-                        use_ai=use_ai,
+                    scan_merge_suggestions.apply_async(
+                        task_id=task_id,
+                        kwargs={
+                            "queue_id": queue.pk,
+                            "started": started,
+                            "use_ai": use_ai,
+                        },
                     )
                 except OperationalError:
                     MetadataMergeQueue.objects.filter(
                         pk=queue.pk,
                         started=queue.started,
                     ).update(status="failed")
+                    PaperlessTask.objects.filter(
+                        task_id=task_id,
+                        status=PaperlessTask.Status.PENDING,
+                    ).update(
+                        status=PaperlessTask.Status.FAILURE,
+                        date_done=timezone.now(),
+                        result_data={
+                            "error_message": "Could not queue duplicate scan.",
+                        },
+                    )
                     raise
 
             transaction.on_commit(enqueue)
-        return Response(status=status.HTTP_202_ACCEPTED)
+        return Response({"task_id": task_id}, status=status.HTTP_202_ACCEPTED)
 
     @extend_schema(request=DismissMergeSuggestionSerializer, responses={204: None})
     @action(detail=False, methods=["post"], permission_classes=(IsAuthenticated,))

@@ -348,7 +348,9 @@ two distinct IDs, including the ID in the URL. For example, to merge tags
 items instead of retaining their names and IDs as synonyms.
 
 For each of these resources, `POST /api/tags/scan_duplicates/` (substitute
-the resource name as needed) starts a background scan and returns `202`.
+the resource name as needed) starts a background scan and returns `202` with
+`{"task_id": "..."}`. With task view permission, use
+`GET /api/tasks/?task_id=...` to follow its status and suggestion count.
 Send `{}` for local matching or `{"use_ai": true}` to opt into the configured
 AI provider for this scan only. AI must be enabled. The queue requires view,
 change and delete permissions on the metadata type.

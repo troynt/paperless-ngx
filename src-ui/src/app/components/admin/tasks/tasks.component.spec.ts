@@ -1177,6 +1177,21 @@ describe('TasksComponent', () => {
     })
   })
 
+  it('shows duplicate scan scope and local matches when AI fails', () => {
+    const task = {
+      ...tasks[2],
+      task_type: PaperlessTaskType.ScanDuplicates,
+      input_data: { kind: 'documenttype' },
+      result_data: { suggestion_count: 2, ai_failed: true },
+    }
+    expect(component.taskDisplayName(task)).toBe(
+      'Find duplicate document types'
+    )
+    expect(component.taskResultMessage(task)).toBe(
+      'AI scan incomplete. Potential duplicates found: 2.'
+    )
+  })
+
   it('shows operation context while work is pending without reporting completion', () => {
     const task = {
       ...tasks[2],

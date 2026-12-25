@@ -23,6 +23,8 @@ import {
 } from 'rxjs'
 import { BootstrapIconComponent } from 'src/app/components/common/bootstrap-icon/bootstrap-icon.component'
 import {
+  duplicateScanLabel,
+  duplicateScanResult,
   PaperlessTask,
   PaperlessTaskStatus,
   PaperlessTaskTriggerSource,
@@ -115,6 +117,10 @@ const TASK_TYPE_OPTIONS: Array<{
   {
     value: PaperlessTaskType.ApplyAiSuggestions,
     label: $localize`Apply AI Suggestions`,
+  },
+  {
+    value: PaperlessTaskType.ScanDuplicates,
+    label: $localize`Find duplicates`,
   },
 ]
 
@@ -459,6 +465,9 @@ export class TasksComponent
   }
 
   taskDisplayName(task: PaperlessTask): string {
+    if (task.task_type === PaperlessTaskType.ScanDuplicates) {
+      return duplicateScanLabel(task.input_data.kind)
+    }
     const filename = task.input_data?.filename?.toString()
     if (filename) return filename
     if (this.isBatchWorkflow(task)) {
@@ -517,6 +526,15 @@ export class TasksComponent
   taskResultMessage(task: PaperlessTask): string | null {
     if (!task.result_data) {
       return null
+    }
+    if (
+      task.task_type === PaperlessTaskType.ScanDuplicates &&
+      typeof task.result_data.suggestion_count === 'number'
+    ) {
+      return duplicateScanResult(
+        task.result_data.suggestion_count,
+        task.result_data.ai_failed
+      )
     }
 
     const documentId = task.result_data?.['document_id']

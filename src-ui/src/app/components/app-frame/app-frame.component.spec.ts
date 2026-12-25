@@ -41,9 +41,9 @@ import { UploadDocumentsService } from 'src/app/services/upload-documents.servic
 import { WebsocketStatusService } from 'src/app/services/websocket-status.service'
 import { environment } from 'src/environments/environment'
 import { ProfileEditDialogComponent } from '../common/profile-edit-dialog/profile-edit-dialog.component'
+import { ReleaseNotesDialogComponent } from '../common/release-notes-dialog/release-notes-dialog.component'
 import { UploadStatusTrayComponent } from '../common/upload-status-tray/upload-status-tray.component'
 import { DocumentDetailComponent } from '../document-detail/document-detail.component'
-import { ReleaseNotesDialogComponent } from '../common/release-notes-dialog/release-notes-dialog.component'
 import { AppFrameComponent } from './app-frame.component'
 import { GlobalSearchComponent } from './global-search/global-search.component'
 
@@ -284,6 +284,25 @@ describe('AppFrameComponent', () => {
       })
     )
     expect(success).not.toHaveBeenCalled()
+  })
+
+  it('notifies on a completed duplicate scan without refreshing documents', () => {
+    const reload = jest.spyOn(TestBed.inject(DocumentListViewService), 'reload')
+    const show = jest.spyOn(toastService, 'show')
+    bulkEvents.next({
+      task_id: 'scan-1',
+      operation: 'scan_duplicates',
+      kind: 'tag',
+      status: PaperlessTaskStatus.Success,
+      suggestion_count: 0,
+    })
+    expect(reload).not.toHaveBeenCalled()
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'task-scan-1',
+        content: 'Find duplicate tags: Potential duplicates found: 0.',
+      })
+    )
   })
 
   it('passes delete completion to the shared task notification handler', () => {

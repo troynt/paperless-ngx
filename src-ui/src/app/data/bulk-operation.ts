@@ -11,6 +11,9 @@ export interface BulkOperationStatus {
   status: PaperlessTaskStatus
   attempt?: number
   error?: string
+  kind?: string
+  suggestion_count?: number
+  ai_failed?: boolean
 }
 
 export interface BulkOperationProgress {
